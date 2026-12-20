@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // BloodConnect routes all operational reads and writes through Next.js server handlers
+    // using the Firebase Admin SDK. Direct browser access is strictly locked down.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    match /donorProfiles/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    match /patientProfiles/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    match /institutions/{instId} {
+      allow read: if resource.data.verificationStatus == 'verified';
+      allow write: if false;
+    }
+
+    match /bloodStock/{stockId} {
+      allow read: if false; // Served through /api/stock/public with freshness filtering
+      allow write: if false;
+    }
+
+    match /bloodRequests/{requestId} {
+      allow read, write: if false; // Server-enforced privacy & consent rules
+    }
+
+    match /donorResponses/{responseId} {
+      allow read, write: if false;
+    }
+
+    match /screeningRecords/{recordId} {
+      allow read, write: if false;
+    }
+
+    match /donationRecords/{recordId} {
+      allow read, write: if false;
+    }
+
+    match /verificationRecords/{recordId} {
+      allow read, write: if false;
+    }
+
+    match /certificates/{certId} {
+      allow read, write: if false;
+    }
+
+    match /notifications/{notifId} {
+      allow read: if isSignedIn() && resource.data.userUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /reports/{reportId} {
+      allow read, write: if false;
+    }
+
+    match /adminLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /sessions/{tokenId} {
+      allow read, write: if false;
+    }
+
+    match /passwordResets/{resetId} {
+      allow read, write: if false;
+    }
+
+    match /_counters/{counterId} {
+      allow read, write: if false;
+    }
+
+    match /_evidenceMeta/{metaId} {
+      allow read, write: if false;
+    }
+  }
+}

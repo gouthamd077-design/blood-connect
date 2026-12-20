@@ -1,0 +1,476 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { AlertTriangle, Clock, RefreshCw, ShieldAlert } from "lucide-react";
+import { formatBloodGroup } from "@/lib/domain/blood";
+import { formatDateOnly, formatRelativeTime } from "@/lib/format";
+import type {
+  BloodRequest,
+  BloodStockEntry,
+  DonationRecord,
+  InstitutionProfile,
+} from "@/lib/types";
+import { StatusBadge, requestStatusToBadge } from "./StatusBadge";
+
+export function InstitutionDashboardClient({
+  institution,
+  initialStock,
+  initialRequests,
+  initialDonations,
+}: {
+  institution: InstitutionProfile;
+  initialStock: BloodStockEntry[];
+  initialRequests: BloodRequest[];
+  initialDonations: DonationRecord[];
+}) {
+  const [stock, setStock] = useState(initialStock);
+  const [drafts, setDrafts] = useState<
+    Record<string, { avail: string; res: string; iss: string }>
+  >(() => {
+    const map: Record<string, { avail: string; res: string; iss: string }> = {};
+    for (const s of initialStock) {
+      map[s.bloodGroup] = {
+        avail: s.availableUnits === null ? "" : String(s.availableUnits),
+        res: String(s.reservedUnits),
+        iss: String(s.issuedUnits),
+      };
+    }
+    return map;
+  });
+  const [donations, setDonations] = useState(initialDonations);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const isVerified = institution.verificationStatus === "verified";
+
+  async function refreshStock() {
+    const res = await fetch("/api/stock", { cache: "no-store" });
+    if (res.ok) {
+      const data = (await res.json()) as { stock: BloodStockEntry[] };
+      setStock(data.stock);
+      const next: Record<string, { avail: string; res: string; iss: string }> = {};
+      for (const s of data.stock) {
+        next[s.bloodGroup] = {
+          avail: s.availableUnits === null ? "" : String(s.availableUnits),
+          res: String(s.reservedUnits),
+          iss: String(s.issuedUnits),
+        };
+      }
+      setDrafts(next);
+    }
+  }
+
+  async function saveRow(row: BloodStockEntry) {
+    const d = drafts[row.bloodGroup];
+    if (!d) return;
+    setBusyKey(row.bloodGroup);
+    setMsg(null);
+    setErr(null);
+
+    const availableUnits = d.avail.trim() === "" ? null : Number(d.avail);
+    const reservedUnits = Number(d.res || 0);
+    const issuedUnits = Number(d.iss || 0);
+
+    try {
+      const res = await fetch("/api/stock", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bloodGroup: row.bloodGroup,
+          availableUnits,
+          reservedUnits,
+          issuedUnits,
+          expectedVersion: row.version,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        conflict?: boolean;
+        entry?: BloodStockEntry;
+      };
+      if (res.status === 409 && data.conflict) {
+        setErr(data.error ?? "Conflicting stock edit detected. Refreshed latest counts.");
+        await refreshStock();
+        return;
+      }
+      if (!res.ok || !data.entry) {
+        setErr(data.error ?? "Could not update stock row.");
+        return;
+      }
+      setMsg(
+        `Saved ${formatBloodGroup(row.bloodGroup)} (v${data.entry.version}).`
+      );
+      await refreshStock();
+    } catch {
+      setErr("Network error while saving stock.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function reviewDonation(
+    id: string,
+    decision: "verified" | "rejected" | "needs_info"
+  ) {
+    setBusyKey(id);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/donations/${id}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setErr(data.error ?? "Could not review donation.");
+        return;
+      }
+      setMsg(`Donation marked ${decision}.`);
+      const listRes = await fetch("/api/donations", { cache: "no-store" });
+      if (listRes.ok) {
+        const listData = (await listRes.json()) as { donations: DonationRecord[] };
+        setDonations(listData.donations);
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <div className="space-y-8">
+      <section className="bc-card-elevated bg-white p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-[13px] font-semibold text-[#526074]">
+              {institution.type === "blood_bank" ? "Blood bank" : "Hospital"} •{" "}
+              Reg. {institution.registrationNumber}
+            </p>
+            <h1 className="mt-0.5 text-[26px] font-extrabold text-[#19283E] md:text-[30px]">
+              {institution.legalName}
+            </h1>
+            <p className="mt-1 text-[14px] text-[#526074]">
+              {institution.address} • Rep: {institution.representativeName}
+            </p>
+          </div>
+
+          <StatusBadge
+            variant={
+              institution.verificationStatus === "verified"
+                ? "verified"
+                : institution.verificationStatus === "pending_verification"
+                  ? "pending"
+                  : "emergency"
+            }
+            label={institution.verificationStatus.replace(/_/g, " ")}
+          />
+        </div>
+      </section>
+
+      {/* Pending Verification Gate (strictly blocks stock edits & clinical actions) */}
+      {!isVerified ? (
+        <section className="bc-card border-[#E8D2A3] bg-[#FDF2DC] p-6 space-y-3">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="mt-0.5 h-6 w-6 text-[#D99A36] shrink-0" />
+            <div>
+              <h2 className="text-[20px] font-bold text-[#734809]">
+                Verification pending — publishing blocked
+              </h2>
+              <p className="mt-1 text-[15px] text-[#734809]">
+                An administrator must review and verify your submitted details
+                before you can publish blood stock or perform clinical actions.
+                This restriction is enforced on the server for all API calls.
+              </p>
+            </div>
+          </div>
+
+          <dl className="mt-4 grid gap-3 rounded-xl bg-white/80 p-4 text-[14px] sm:grid-cols-2">
+            <div>
+              <dt className="text-[#526074]">Legal name</dt>
+              <dd className="font-semibold text-[#19283E]">
+                {institution.legalName}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#526074]">Registration number</dt>
+              <dd className="font-semibold text-[#19283E]">
+                {institution.registrationNumber}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#526074]">Contact</dt>
+              <dd className="font-semibold text-[#19283E]">
+                {institution.contactPhone} • {institution.contactEmail}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#526074]">Evidence submitted</dt>
+              <dd className="font-semibold text-[#19283E]">
+                {institution.evidenceFileName ?? "None attached"}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      ) : (
+        <>
+          {/* Blood Stock Editor */}
+          <section className="bc-card bg-white p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[20px] font-bold text-[#19283E]">
+                  Blood stock inventory (8 groups)
+                </h2>
+                <p className="text-[13px] text-[#526074]">
+                  Atomic updates with version checking prevent conflicting edits.
+                  Leave Available blank to mark a group unreported.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={refreshStock}
+                className="bc-btn-neutral !min-h-[40px] !text-[13px]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Refresh
+              </button>
+            </div>
+
+            {msg && (
+              <p role="status" className="rounded-xl bg-[#E6F5ED] px-3.5 py-2 text-[14px] font-medium text-[#115E36]">
+                {msg}
+              </p>
+            )}
+            {err && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl bg-[#FCF6F5] px-3.5 py-2.5 text-[14px] font-medium text-[#751D29]"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#BE2142]" />
+                <span>{err}</span>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] border-collapse text-left text-[14px]">
+                <thead>
+                  <tr className="border-b border-[#E5E0D8] text-[12px] uppercase text-[#526074]">
+                    <th className="py-2.5 pr-3">Group</th>
+                    <th className="py-2.5 pr-3">Available</th>
+                    <th className="py-2.5 pr-3">Reserved</th>
+                    <th className="py-2.5 pr-3">Issued</th>
+                    <th className="py-2.5 pr-3">Last updated</th>
+                    <th className="py-2.5 pr-3">Ver.</th>
+                    <th className="py-2.5">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0EDE8]">
+                  {stock.map((row) => {
+                    const d = drafts[row.bloodGroup] ?? {
+                      avail: "",
+                      res: "0",
+                      iss: "0",
+                    };
+                    return (
+                      <tr key={row.bloodGroup}>
+                        <td className="py-3 pr-3 font-extrabold text-[16px] text-[#BE2142]">
+                          {formatBloodGroup(row.bloodGroup)}
+                        </td>
+                        <td className="py-3 pr-3">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`${row.bloodGroup} available units`}
+                            value={d.avail}
+                            placeholder="Unrep."
+                            onChange={(e) =>
+                              setDrafts((p) => ({
+                                ...p,
+                                [row.bloodGroup]: { ...d, avail: e.target.value },
+                              }))
+                            }
+                            className="bc-input !min-h-[42px] w-24 !px-2.5"
+                          />
+                        </td>
+                        <td className="py-3 pr-3">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`${row.bloodGroup} reserved units`}
+                            value={d.res}
+                            onChange={(e) =>
+                              setDrafts((p) => ({
+                                ...p,
+                                [row.bloodGroup]: { ...d, res: e.target.value },
+                              }))
+                            }
+                            className="bc-input !min-h-[42px] w-24 !px-2.5"
+                          />
+                        </td>
+                        <td className="py-3 pr-3">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label={`${row.bloodGroup} issued units`}
+                            value={d.iss}
+                            onChange={(e) =>
+                              setDrafts((p) => ({
+                                ...p,
+                                [row.bloodGroup]: { ...d, iss: e.target.value },
+                              }))
+                            }
+                            className="bc-input !min-h-[42px] w-24 !px-2.5"
+                          />
+                        </td>
+                        <td className="py-3 pr-3 text-[13px] text-[#526074]">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                            {formatRelativeTime(row.lastUpdatedAt)}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3 text-[12px] text-[#526074]">
+                          v{row.version}
+                        </td>
+                        <td className="py-3">
+                          <button
+                            type="button"
+                            disabled={busyKey === row.bloodGroup}
+                            onClick={() => saveRow(row)}
+                            className="bc-btn-primary !min-h-[40px] !px-4 !text-[13px]"
+                          >
+                            {busyKey === row.bloodGroup ? "Saving…" : "Save"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Incoming Requests */}
+          <section className="bc-card bg-white p-6 space-y-4">
+            <h2 className="text-[20px] font-bold text-[#19283E]">
+              Active incoming requests ({initialRequests.length})
+            </h2>
+            {initialRequests.length === 0 ? (
+              <p className="text-[14px] text-[#526074]">
+                No matching or in-progress requests currently assigned.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {initialRequests.map((req) => {
+                  const badge = requestStatusToBadge(req.status);
+                  return (
+                    <div
+                      key={req.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E5E0D8] p-4"
+                    >
+                      <div>
+                        <p className="font-bold text-[#19283E]">
+                          {req.id} • {formatBloodGroup(req.bloodGroup)} (
+                          {req.unitsRequested} unit(s))
+                        </p>
+                        <p className="text-[13px] text-[#526074]">
+                          {req.hospitalName} • Needed{" "}
+                          {formatDateOnly(req.neededByDate)}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <StatusBadge variant={badge.variant} label={badge.label} />
+                        <Link
+                          href={`/requests/${req.id}`}
+                          className="bc-btn-secondary !min-h-[40px] !px-3.5 !text-[13px]"
+                        >
+                          Open &amp; confirm
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Donation Verification Queue */}
+          <section className="bc-card bg-white p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[20px] font-bold text-[#19283E]">
+                Donation verification queue
+              </h2>
+              <StatusBadge
+                variant={institution.clinicalPermissionsGranted ? "verified" : "pending"}
+                label={
+                  institution.clinicalPermissionsGranted
+                    ? "Clinical permission granted"
+                    : "Clinical permission required"
+                }
+              />
+            </div>
+
+            {donations.filter((d) => d.status === "pending").length === 0 ? (
+              <p className="text-[14px] text-[#526074]">
+                No pending donations awaiting verification.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {donations
+                  .filter((d) => d.status === "pending")
+                  .map((d) => (
+                    <div
+                      key={d.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E5E0D8] p-4"
+                    >
+                      <div>
+                        <p className="font-bold text-[#19283E]">
+                          {d.donorName} — {d.facilityName}
+                        </p>
+                        <p className="text-[13px] text-[#526074]">
+                          {formatDateOnly(d.donationDate)} •{" "}
+                          {d.donationType.replace(/_/g, " ")}
+                        </p>
+                      </div>
+                      {institution.clinicalPermissionsGranted ? (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={busyKey === d.id}
+                            onClick={() => reviewDonation(d.id, "verified")}
+                            className="bc-btn-primary !bg-[#18834B] !border-[#18834B] !min-h-[38px] !px-3.5 !text-[13px]"
+                          >
+                            Verify &amp; issue cert
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === d.id}
+                            onClick={() => reviewDonation(d.id, "needs_info")}
+                            className="bc-btn-neutral !min-h-[38px] !px-3.5 !text-[13px]"
+                          >
+                            Request info
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === d.id}
+                            onClick={() => reviewDonation(d.id, "rejected")}
+                            className="bc-btn-neutral !min-h-[38px] !px-3.5 !text-[13px]"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[13px] text-[#734809]">
+                          Await admin clinical permission
+                        </span>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

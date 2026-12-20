@@ -1,0 +1,18 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Private verification evidence — access strictly mediated via server signed URLs / API handler
+    match /evidence/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Optional donor profile photo (size <= 2 MB, image only)
+    match /avatars/{uid}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.size <= 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+  }
+}

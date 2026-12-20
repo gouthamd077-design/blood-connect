@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import { describe, it, beforeEach } from "node:test";
+import { DemoDataStore, resetDemoStateForTests } from "../src/lib/db/demo-store";
+import { ConflictError } from "../src/lib/db/types";
+import {
+  computeNextEscalationStage,
+  findSuspectedDuplicate,
+  isDonorEligibleForRequest,
+  sanitizeResponseForViewer,
+} from "../src/lib/domain/matching";
+import { MANDYA_CENTER } from "../src/lib/domain/blood";
+import { evaluatePreCheck } from "../src/lib/domain/eligibility";
+import { generateCertificatePdf } from "../src/lib/services/certificate-pdf";
+import { runMatchingForRequest, runScheduledEscalationAndExpiry } from "../src/lib/services/matching-service";
+import { hashPassword, verifyPassword } from "../src/lib/security/password";
+
+describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
+  let store: DemoDataStore;
+
+  beforeEach(() => {
+    process.env.DEMO_MODE = "true";
+    process.env.DATA_BACKEND = "demo";
+    resetDemoStateForTests();
+    store = new DemoDataStore();
+  });
+
+  it("1. Authentication: password hashing, role separation & admin exclusion", async () => {
+    const hash = hashPassword("SecretPass#2026");
+    assert.equal(verifyPassword("SecretPass#2026", hash), true);
+    assert.equal(verifyPassword("wrong", hash), false);
+
+    const donor = await store.getUserByEmail("ananya@example.com");
+    assert.ok(donor);
+    assert.equal(donor.role, "donor");
+    assert.notEqual(donor.role, "admin");
+
+    const admin = await store.getUserByEmail("admin@bloodconnect.demo");
+    assert.ok(admin);
+    assert.equal(admin.role, "admin");
+  });
+
+  it("2. Matching: donors at 4, 9, 20, 30 km escalate 5 -> 10 -> 25 km, excluding 30 km & deferred", async () => {
+    const now = new Date();
+    const request = {
+      id: "BC-REQ-TEST-MATCH",
+      requesterUid: "usr_patient_asha",
+      requesterName: "Asha Kumari",
+      contactPhone: "+91 90000 10001",
+      hospitalName: "Mandya Test Hospital",
+      locality: "Mandya City",
+      location: MANDYA_CENTER,
+      bloodGroup: "O+" as const,
+      unitsRequested: 3,
+      neededByDate: now.toISOString().slice(0, 10),
+      urgency: "emergency" as const,
+      status: "matching" as const,
+      currentRadiusKm: 5,
+      escalationStage: 1 as 1 | 2 | 3,
+      matchingStartedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 3600_000).toISOString(),
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    await store.saveBloodRequest(request);
+
+    // Stage 1: 5 km — should invite Ananya (~3.7 km, O- compatible with O+), EXCLUDE Suresh (deferred), Karthik (~8.8 km), Meera (~20 km), Rohan (~30 km)
+    const stage1 = await runMatchingForRequest(request, now);
+    assert.equal(stage1.newlyInvitedCount, 1);
+    let resps = await store.listResponsesForRequest(request.id);
+    assert.deepEqual(
+      resps.map((r) => r.donorUid),
+      ["usr_donor_ananya"]
+    );
+
+    // Running matching again at same stage never invites same donor twice
+    const repeat = await runMatchingForRequest(request, now);
+    assert.equal(repeat.newlyInvitedCount, 0);
+
+    // Stage 2: after 6 minutes -> 10 km — adds Karthik (~8.8 km)
+    const t6 = new Date(now.getTime() + 6 * 60_000);
+    const esc2 = computeNextEscalationStage(request, 0, t6);
+    assert.equal(esc2.shouldEscalate, true);
+    assert.equal(esc2.nextRadiusKm, 10);
+    request.escalationStage = esc2.nextStage;
+    request.currentRadiusKm = esc2.nextRadiusKm;
+    await store.saveBloodRequest(request);
+    await runMatchingForRequest(request, t6);
+    resps = await store.listResponsesForRequest(request.id);
+    assert.equal(resps.some((r) => r.donorUid === "usr_donor_karthik"), true);
+    assert.equal(resps.some((r) => r.donorUid === "usr_donor_meera"), false);
+    assert.equal(resps.some((r) => r.donorUid === "usr_donor_suresh"), false); // deferred
+
+    // Stage 3: after 12 minutes -> 25 km — adds Meera (~20 km), STILL excludes Rohan (~30 km)
+    const t12 = new Date(now.getTime() + 12 * 60_000);
+    const esc3 = computeNextEscalationStage(request, 0, t12);
+    assert.equal(esc3.nextRadiusKm, 25);
+    request.escalationStage = esc3.nextStage;
+    request.currentRadiusKm = esc3.nextRadiusKm;
+    await store.saveBloodRequest(request);
+    await runMatchingForRequest(request, t12);
+    resps = await store.listResponsesForRequest(request.id);
+    assert.equal(resps.some((r) => r.donorUid === "usr_donor_meera"), true);
+    assert.equal(resps.some((r) => r.donorUid === "usr_donor_rohan"), false); // >25 km
+
+    // Confirm deferred donor helper returns explicit reason
+    const suresh = (await store.getDonorProfile("usr_donor_suresh"))!;
+    const check = isDonorEligibleForRequest(suresh, request, t12);
+    assert.equal(check.eligible, false);
+    assert.equal(check.reason, "temporary_deferral");
+  });
+
+  it("3. Privacy: contact omitted before consent and again after closure", () => {
+    const respInvited = {
+      id: "r_d",
+      requestId: "r",
+      donorUid: "usr_donor_ananya",
+      donorName: "Ananya Rao",
+      donorBloodGroup: "O-" as const,
+      distanceKm: 3.7,
+      radiusStageKm: 5,
+      status: "invited" as const,
+      consentToShareContact: false,
+      sharedContactPhone: "+91 90000 20001",
+      sharedContactEmail: "ananya@example.com",
+      invitedAt: new Date().toISOString(),
+    };
+
+    const beforeConsent = sanitizeResponseForViewer(
+      respInvited,
+      "matching",
+      "patient",
+      "usr_patient_asha",
+      true
+    );
+    assert.equal(beforeConsent.sharedContactPhone, undefined);
+    assert.equal(beforeConsent.sharedContactEmail, undefined);
+
+    const respAccepted = {
+      ...respInvited,
+      status: "accepted" as const,
+      consentToShareContact: true,
+    };
+
+    const whileOpen = sanitizeResponseForViewer(
+      respAccepted,
+      "matching",
+      "patient",
+      "usr_patient_asha",
+      true
+    );
+    assert.equal(whileOpen.sharedContactPhone, "+91 90000 20001");
+
+    const afterClosure = sanitizeResponseForViewer(
+      respAccepted,
+      "fulfilled",
+      "patient",
+      "usr_patient_asha",
+      true
+    );
+    assert.equal(afterClosure.sharedContactPhone, undefined);
+    assert.equal(afterClosure.sharedContactEmail, undefined);
+  });
+
+  it("4. Stock & review: conflicting edits throw 409 Conflict; flagged request waits for approval", async () => {
+    const updated = await store.updateStockAtomic({
+      institutionId: "inst_mandya_general",
+      bloodGroup: "O+",
+      availableUnits: 7,
+      reservedUnits: 1,
+      issuedUnits: 5,
+      expectedVersion: 1,
+      updatedByUid: "usr_bank_mandya",
+      updatedByName: "Kavitha S (Demo)",
+    });
+    assert.equal(updated.version, 2);
+
+    await assert.rejects(
+      () =>
+        store.updateStockAtomic({
+          institutionId: "inst_mandya_general",
+          bloodGroup: "O+",
+          availableUnits: 9,
+          reservedUnits: 1,
+          issuedUnits: 5,
+          expectedVersion: 1, // stale!
+          updatedByUid: "usr_bank_mandya",
+          updatedByName: "Kavitha S (Demo)",
+        }),
+      ConflictError
+    );
+
+    // Flagged duplicate must not run matching before admin approval
+    const flagged = await store.getBloodRequest("BC-REQ-2026-0002");
+    assert.ok(flagged);
+    assert.equal(flagged.status, "pending_review");
+    const matchRes = await runMatchingForRequest(flagged);
+    assert.equal(matchRes.newlyInvitedCount, 0);
+
+    // Duplicate detector identifies matching active request
+    const active = await store.listBloodRequests();
+    const dup = findSuspectedDuplicate(
+      {
+        requesterUid: "usr_patient_asha",
+        hospitalName: "PES Teaching Hospital Blood Unit (Demo)",
+        bloodGroup: "O+",
+        unitsRequested: 2,
+        neededByDate: active.find((r) => r.id === "BC-REQ-2026-0001")!.neededByDate,
+        location: { lat: 12.5276, lng: 76.8857 },
+      },
+      active
+    );
+    assert.ok(dup);
+    assert.equal(dup.duplicate.id, "BC-REQ-2026-0001");
+  });
+
+  it("5. Donor impact: duplicate donation prevented; approval generates exactly one PDF certificate", async () => {
+    const dup = await store.findDuplicateDonation(
+      "usr_donor_ananya",
+      (await store.getDonationRecord("don_demo_001"))!.donationDate,
+      "Mandya District Blood Centre (Demo)"
+    );
+    assert.ok(dup);
+
+    const cert1 = await store.issueCertificateOnce({
+      id: "BC-CERT-TEST-1",
+      donationRecordId: "don_demo_002",
+      donorUid: "usr_donor_ananya",
+      donorName: "Ananya Rao",
+      facilityName: "PES Teaching Hospital Blood Unit (Demo)",
+      donationDate: "2026-12-01",
+      status: "verified",
+      issuedAt: new Date().toISOString(),
+    });
+    const cert2 = await store.issueCertificateOnce({
+      id: "BC-CERT-TEST-2",
+      donationRecordId: "don_demo_002",
+      donorUid: "usr_donor_ananya",
+      donorName: "Ananya Rao",
+      facilityName: "PES Teaching Hospital Blood Unit (Demo)",
+      donationDate: "2026-12-01",
+      status: "verified",
+      issuedAt: new Date().toISOString(),
+    });
+    assert.equal(cert1.id, cert2.id);
+
+    const pdfBytes = await generateCertificatePdf(cert1);
+    assert.ok(pdfBytes.byteLength > 500);
+    const header = Buffer.from(pdfBytes.slice(0, 5)).toString("ascii");
+    assert.equal(header, "%PDF-");
+  });
+
+  it("6. Notifications: one alert per event, stopped on expiry/cancellation", async () => {
+    const created1 = await store.createNotificationIfAbsent({
+      id: "n_test_1",
+      userUid: "usr_donor_ananya",
+      eventKey: "unique_event_abc",
+      type: "donor_invitation",
+      title: "Test alert",
+      body: "Body",
+      relatedRequestId: "BC-REQ-2026-0001",
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+    const created2 = await store.createNotificationIfAbsent({
+      id: "n_test_2",
+      userUid: "usr_donor_ananya",
+      eventKey: "unique_event_abc",
+      type: "donor_invitation",
+      title: "Duplicate alert",
+      body: "Body",
+      relatedRequestId: "BC-REQ-2026-0001",
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+    assert.equal(created1, true);
+    assert.equal(created2, false);
+
+    // Expire request far in future and confirm alerts stop
+    const summary = await runScheduledEscalationAndExpiry(
+      new Date(Date.now() + 72 * 3600_000)
+    );
+    assert.ok(summary.expired >= 1);
+    const notifs = await store.listNotificationsForUser("usr_donor_ananya");
+    const stopped = notifs.filter((n) => n.relatedRequestId === "BC-REQ-2026-0001");
+    assert.ok(stopped.every((n) => n.stopped === true));
+  });
+
+  it("7. Pre-check rules: deterministic preliminary outcome without granting clearance", () => {
+    const ok = evaluatePreCheck({
+      age: "24",
+      weightKg: "58",
+      previousDonation: "no",
+      generalHealth: "yes",
+      recentInfection: "no",
+      recentProcedures: "no",
+      medicationTreatment: "no",
+      recentVaccination: "no",
+      dentalWork: "no",
+      recentTravel: "no",
+      pregnancyPostpartum: "na",
+      hydrationMeals: "yes",
+    });
+    assert.equal(ok.outcome, "basic_criteria_satisfied");
+
+    const deferred = evaluatePreCheck({
+      age: "24",
+      weightKg: "40",
+      generalHealth: "yes",
+    });
+    assert.equal(deferred.outcome, "possible_temporary_deferral");
+
+    const review = evaluatePreCheck({
+      age: "24",
+      weightKg: "58",
+      generalHealth: "not_sure",
+    });
+    assert.equal(review.outcome, "medical_review_required");
+  });
+});
