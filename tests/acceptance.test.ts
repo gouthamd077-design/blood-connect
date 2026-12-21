@@ -12,7 +12,12 @@ import { MANDYA_CENTER, findPlaceByName, isWithinKarnataka } from "../src/lib/do
 import { evaluatePreCheck } from "../src/lib/domain/eligibility";
 import { generateCertificatePdf } from "../src/lib/services/certificate-pdf";
 import { runMatchingForRequest, runScheduledEscalationAndExpiry } from "../src/lib/services/matching-service";
-import { queryPublicStock, summarizeVerifiedCentresFromOrigin } from "../src/lib/services/stock-service";
+import {
+  queryPublicStock,
+  queryUnmappedDirectoryCentres,
+  summarizeVerifiedCentresFromOrigin,
+} from "../src/lib/services/stock-service";
+import { OGD_SOURCE_META, OGD_STATES } from "../src/lib/db/ogd-directory";
 import { hashPassword, verifyPassword } from "../src/lib/security/password";
 
 describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
@@ -381,5 +386,44 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     assert.ok(hubballi);
     assert.equal(isWithinKarnataka(hubballi), true);
     assert.equal(isWithinKarnataka({ lat: 28.6139, lng: 77.209 }), false);
+  });
+
+  it("9. Multi-state OGD Sep 2015 directory: 36 states/UTs, 30/31 KA districts, zero invented stock", async () => {
+    assert.equal(OGD_STATES.length, 36);
+    assert.equal(OGD_SOURCE_META.retainedCount, 2927);
+
+    // Searching Bengaluru with historic directory returns real Bengaluru centres (never stock invented)
+    const bengaluru = findPlaceByName("Bengaluru")!;
+    const blrResults = await queryPublicStock({
+      origin: bengaluru,
+      maxDistanceKm: 25,
+      state: "Karnataka",
+      includeHistoricDirectory: true,
+      sortBy: "distance",
+      maxCentres: 100,
+    });
+    assert.ok(blrResults.length > 20, `Expected >20 Bengaluru entries, got ${blrResults.length}`);
+    for (const r of blrResults) {
+      if (r.dataSource === "ogd_sep_2015") {
+        assert.equal(r.availableUnits, null);
+        assert.equal(r.freshnessState, "unreported");
+        assert.equal(r.verified, false);
+      }
+    }
+
+    // Karnataka covers 30/31 official districts
+    const kaSummary = await summarizeVerifiedCentresFromOrigin(
+      bengaluru,
+      600,
+      null,
+      { stateFilter: "Karnataka", includeHistoricDirectory: true }
+    );
+    assert.equal(kaSummary.districtBreakdown.length, 30);
+    assert.equal(kaSummary.stateBreakdown.length, 36);
+
+    // Non-Karnataka states (e.g. Tamil Nadu / Maharashtra) keep unmapped entries accessible
+    const tnUnmapped = queryUnmappedDirectoryCentres({ state: "Tamil Nadu", limit: 20 });
+    assert.ok(tnUnmapped.total > 0);
+    assert.equal(tnUnmapped.items[0]!.locationPrecision, "none");
   });
 });

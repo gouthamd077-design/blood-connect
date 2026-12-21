@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import {
+  OGD_SOURCE_META,
+  findOgdStateByName,
+  getCenterForOgdState,
+} from "@/lib/db/ogd-directory";
+import {
   MANDYA_CENTER,
   findDistrictByName,
   findPlaceByName,
@@ -10,6 +15,7 @@ import {
 import {
   countAvailableCompatibleDonors,
   queryPublicStock,
+  queryUnmappedDirectoryCentres,
   summarizeVerifiedCentresFromOrigin,
 } from "@/lib/services/stock-service";
 
@@ -17,17 +23,40 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const groupParam = searchParams.get("group");
   const localityParam = searchParams.get("locality")?.trim() ?? "";
+  const stateParam = searchParams.get("state")?.trim() ?? "";
   const districtParam = searchParams.get("district")?.trim() ?? "";
   const latParam = searchParams.get("lat");
   const lngParam = searchParams.get("lng");
   const maxKmParam = searchParams.get("maxKm") ?? searchParams.get("radius");
   const sortParam = searchParams.get("sort");
   const includeUnverified = searchParams.get("includeUnverified") === "true";
+  const includeHistoricDirectory =
+    searchParams.get("includeDirectory") !== "false";
+  const limitParam = Number(searchParams.get("limit") ?? "80");
+  const maxCentres = Number.isFinite(limitParam) && limitParam > 0
+    ? Math.min(200, Math.floor(limitParam))
+    : 80;
 
-  const matchedDistrict = districtParam
+  let matchedState: string | null = null;
+  if (
+    stateParam &&
+    stateParam.toLowerCase() !== "all" &&
+    stateParam.toLowerCase() !== "all states"
+  ) {
+    matchedState = findOgdStateByName(stateParam);
+    if (!matchedState) {
+      return NextResponse.json(
+        { error: `Unknown state/UT "${stateParam}". Choose from the listed Indian states and UTs.` },
+        { status: 400 }
+      );
+    }
+  }
+
+  const isKarnatakaScope = !matchedState || matchedState === "Karnataka";
+  const matchedKaDistrict = districtParam
     ? findDistrictByName(districtParam)
     : null;
-  if (districtParam && !matchedDistrict) {
+  if (districtParam && isKarnatakaScope && !matchedKaDistrict) {
     return NextResponse.json(
       {
         error: `Unknown district "${districtParam}". Choose one of the 31 Karnataka districts.`,
@@ -35,15 +64,23 @@ export async function GET(request: Request) {
       { status: 400 }
     );
   }
+  const effectiveDistrict = matchedKaDistrict?.name ?? (districtParam || null);
 
   const bloodGroup =
-    groupParam && groupParam.toLowerCase() !== "all groups" && groupParam.toLowerCase() !== "all"
+    groupParam &&
+    groupParam.toLowerCase() !== "all groups" &&
+    groupParam.toLowerCase() !== "all"
       ? normalizeBloodGroup(groupParam)
       : null;
 
   let origin = MANDYA_CENTER;
   if (latParam !== null || lngParam !== null) {
-    if (latParam === null || lngParam === null || latParam.trim() === "" || lngParam.trim() === "") {
+    if (
+      latParam === null ||
+      lngParam === null ||
+      latParam.trim() === "" ||
+      lngParam.trim() === ""
+    ) {
       return NextResponse.json(
         { error: "Provide both latitude and longitude values." },
         { status: 400 }
@@ -74,8 +111,11 @@ export async function GET(request: Request) {
       );
     }
     origin = { lat: match.lat, lng: match.lng };
-  } else if (matchedDistrict) {
-    origin = { lat: matchedDistrict.lat, lng: matchedDistrict.lng };
+  } else if (matchedKaDistrict) {
+    origin = { lat: matchedKaDistrict.lat, lng: matchedKaDistrict.lng };
+  } else if (matchedState) {
+    const stateCenter = getCenterForOgdState(matchedState);
+    if (stateCenter) origin = stateCenter;
   }
 
   let maxDistanceKm: number | undefined;
@@ -97,15 +137,17 @@ export async function GET(request: Request) {
       bloodGroup,
       origin,
       maxDistanceKm,
-      district: matchedDistrict?.name ?? null,
+      state: matchedState,
+      district: effectiveDistrict,
       includeUnverified,
+      includeHistoricDirectory,
       sortBy,
+      maxCentres,
     }),
-    summarizeVerifiedCentresFromOrigin(
-      origin,
-      maxDistanceKm,
-      matchedDistrict?.name ?? null
-    ),
+    summarizeVerifiedCentresFromOrigin(origin, maxDistanceKm, effectiveDistrict, {
+      stateFilter: matchedState,
+      includeHistoricDirectory,
+    }),
     countAvailableCompatibleDonors({
       origin,
       maxDistanceKm,
@@ -113,25 +155,41 @@ export async function GET(request: Request) {
     }),
   ]);
 
-  const centresInRange = new Set(results.map((r) => r.institutionId)).size;
+  const unmapped =
+    includeHistoricDirectory && (matchedState || effectiveDistrict)
+      ? queryUnmappedDirectoryCentres({
+          state: matchedState,
+          district: effectiveDistrict,
+          limit: 60,
+        })
+      : { total: 0, items: [] };
+
+  const centresReturned = new Set(results.map((r) => r.institutionId)).size;
 
   return NextResponse.json({
     ok: true,
     origin,
     inKarnataka: isWithinKarnataka(origin),
-    district: matchedDistrict?.name ?? null,
+    state: matchedState,
+    district: effectiveDistrict,
     bloodGroup: bloodGroup ?? "ALL",
     radiusKm: maxDistanceKm ?? null,
     nextStepRadiusKm:
       maxDistanceKm !== undefined ? getNextExpandingRadius(maxDistanceKm) : null,
     sort: sortBy,
     queriedAt: new Date().toISOString(),
-    centresInRange,
+    centresInRange: summary.centresInRangeTotal,
+    centresReturned,
     totalVerifiedCentres: summary.totalVerifiedCentres,
+    totalDirectoryCentres: summary.totalDirectoryCentres,
     nearestOutsideRadius:
-      centresInRange === 0 ? summary.nearestCentre : null,
+      summary.centresInRangeTotal === 0 ? summary.nearestCentre : null,
     nextOutsideRadius: summary.nextOutsideCentre,
     districtBreakdown: summary.districtBreakdown,
+    stateBreakdown: summary.stateBreakdown,
+    historicSourceMeta: includeHistoricDirectory ? OGD_SOURCE_META : null,
+    unmappedCount: unmapped.total,
+    unmappedCentres: unmapped.items,
     donorSummary: {
       availableCount: availableDonorCount,
       bloodGroupChecked: bloodGroup ?? "ALL",

@@ -1,7 +1,16 @@
 import Link from "next/link";
-import { Clock, ExternalLink, MapPin, Phone, Search } from "lucide-react";
+import { Clock, ExternalLink, Info, MapPin, Phone, Search } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
+import {
+  OGD_SOURCE_META,
+  OGD_STATES,
+  findOgdStateByName,
+  formatOgdAddress,
+  formatOgdPhone,
+  getCenterForOgdState,
+  listOgdCentres,
+} from "@/lib/db/ogd-directory";
 import { getBackendMode } from "@/lib/env";
 import {
   EXPANDING_RADIUS_STEPS,
@@ -19,25 +28,56 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { StatusBadge } from "@/components/StatusBadge";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Nearby Blood Banks" };
+export const metadata = { title: "Blood Banks & Hospitals Directory" };
+
+interface DirectoryEntry {
+  id: string;
+  type: "blood_bank" | "hospital";
+  legalName: string;
+  locality: string;
+  address: string;
+  city: string;
+  district: string;
+  state: string;
+  location: { lat: number; lng: number } | null;
+  contactPhone: string;
+  helpline?: string;
+  email?: string;
+  website?: string;
+  categoryLabel?: string;
+  hours?: string;
+  distanceKm: number | null;
+  dataSource: "demo" | "partner" | "ogd_sep_2015";
+  locationPrecision: "source" | "district_approx" | "none";
+}
+
+const PAGE_SIZE = 60;
 
 export default async function BloodBanksPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    state?: string;
     district?: string;
     place?: string;
     radius?: string;
     category?: string;
+    q?: string;
     lat?: string;
     lng?: string;
+    page?: string;
   }>;
 }) {
   const sp = await searchParams;
+  const stateQuery = (sp.state ?? "").trim();
   const districtQuery = (sp.district ?? "").trim();
   const placeQuery = (sp.place ?? "").trim();
+  const qQuery = (sp.q ?? "").trim();
   const categoryQuery = (sp.category ?? "").trim().toLowerCase();
+  const pageNum = Math.max(1, Number.parseInt(sp.page ?? "1", 10) || 1);
+
   let categoryError: string | null = null;
+  let stateError: string | null = null;
   let districtError: string | null = null;
   let categoryFilter: "blood_bank" | "hospital" | null = null;
   if (categoryQuery && categoryQuery !== "all") {
@@ -48,12 +88,28 @@ export default async function BloodBanksPage({
     }
   }
 
-  const matchedDistrict = districtQuery
+  let matchedState: string | null = null;
+  if (
+    stateQuery &&
+    stateQuery.toLowerCase() !== "all" &&
+    stateQuery.toLowerCase() !== "all states"
+  ) {
+    matchedState = findOgdStateByName(stateQuery);
+    if (!matchedState) {
+      stateError = `Could not match "${stateQuery}" to a listed Indian state or UT.`;
+    }
+  }
+
+  const isKarnatakaScope = !matchedState || matchedState === "Karnataka";
+  const matchedKaDistrict = districtQuery
     ? findDistrictByName(districtQuery)
     : null;
-  if (districtQuery && !matchedDistrict) {
+  if (districtQuery && isKarnatakaScope && !matchedKaDistrict) {
     districtError = `Could not match "${districtQuery}" to one of the 31 Karnataka districts.`;
   }
+  const effectiveDistrict = matchedKaDistrict?.name ?? (
+    !isKarnatakaScope && districtQuery ? districtQuery : null
+  );
 
   let origin = MANDYA_CENTER;
   let originLabel = "Mandya Centre";
@@ -86,9 +142,13 @@ export default async function BloodBanksPage({
     } else {
       placeError = `Could not match "${placeQuery}" to a listed Karnataka district or locality. Choose from the list or enter valid latitude and longitude.`;
     }
-  } else if (matchedDistrict) {
-    origin = { lat: matchedDistrict.lat, lng: matchedDistrict.lng };
-    originLabel = `${matchedDistrict.name} district`;
+  } else if (matchedKaDistrict) {
+    origin = { lat: matchedKaDistrict.lat, lng: matchedKaDistrict.lng };
+    originLabel = `${matchedKaDistrict.name} district`;
+  } else if (matchedState) {
+    const stateCenter = getCenterForOgdState(matchedState);
+    if (stateCenter) origin = stateCenter;
+    originLabel = matchedState;
   }
 
   let radiusKm: number | null = null;
@@ -103,63 +163,151 @@ export default async function BloodBanksPage({
   }
 
   const hasInvalidLocationQuery = Boolean(
-    coordError || placeError || districtError || categoryError
+    coordError || placeError || stateError || districtError || categoryError
   );
 
+  const isDemoMode = getBackendMode() === "demo";
   const [user, institutions] = await Promise.all([
     getSessionUser(),
     getStore().listInstitutions(),
   ]);
 
-  const allVerifiedAllDistricts = institutions
+  const partnerItems: DirectoryEntry[] = institutions
     .filter(
       (i) =>
         i.verificationStatus === "verified" &&
         (!categoryFilter || i.type === categoryFilter)
     )
     .map((i) => ({
-      ...i,
+      id: i.id,
+      type: i.type,
+      legalName: i.legalName,
+      locality: i.locality,
+      address: i.address,
+      city: i.city,
       district: resolveDistrictForPlace(i.city, i.locality),
+      state: "Karnataka",
+      location: i.location,
+      contactPhone: i.contactPhone,
+      hours: i.hours,
       distanceKm: haversineKm(origin, i.location),
-    }))
-    .sort((a, b) => a.distanceKm - b.distanceKm);
+      dataSource: isDemoMode ? "demo" : "partner",
+      locationPrecision: "source",
+    }));
 
-  const allVerified = matchedDistrict
-    ? allVerifiedAllDistricts.filter(
-        (i) => i.district.toLowerCase() === matchedDistrict.name.toLowerCase()
-      )
-    : allVerifiedAllDistricts;
+  const historicItems: DirectoryEntry[] = listOgdCentres({
+    category: categoryFilter,
+  }).map((row) => ({
+    id: row.id,
+    type: row.type,
+    legalName: row.name,
+    locality: row.city || row.district,
+    address: formatOgdAddress(row),
+    city: row.city || row.district,
+    district: row.district,
+    state: row.state,
+    location:
+      row.lat !== null && row.lng !== null
+        ? { lat: row.lat, lng: row.lng }
+        : null,
+    contactPhone: formatOgdPhone(row),
+    helpline: row.helpline || undefined,
+    email: row.email || undefined,
+    website: row.website || undefined,
+    categoryLabel: row.category || undefined,
+    hours: row.hours || undefined,
+    distanceKm:
+      row.lat !== null && row.lng !== null
+        ? haversineKm(origin, { lat: row.lat, lng: row.lng })
+        : null,
+    dataSource: "ogd_sep_2015",
+    locationPrecision: row.locationPrecision,
+  }));
 
-  const visible =
-    hasInvalidLocationQuery
-      ? []
-      : radiusKm !== null
-        ? allVerified.filter((i) => i.distanceKm <= radiusKm)
-        : allVerified;
+  const allCombined = [...partnerItems, ...historicItems].sort((a, b) => {
+    // Keep distance-ranked entries first when a radius or coordinate is active
+    if (a.distanceKm !== null && b.distanceKm !== null) {
+      if (a.distanceKm !== b.distanceKm) return a.distanceKm - b.distanceKm;
+    } else if (a.distanceKm !== null) {
+      return -1;
+    } else if (b.distanceKm !== null) {
+      return 1;
+    }
+    return a.legalName.localeCompare(b.legalName);
+  });
 
-  // Group visible centres district-wise (districts sorted by closest centre)
+  const qNorm = qQuery.toLowerCase();
+  const scoped = allCombined.filter((i) => {
+    if (matchedState && i.state.toLowerCase() !== matchedState.toLowerCase()) {
+      return false;
+    }
+    if (
+      effectiveDistrict &&
+      i.district.toLowerCase() !== effectiveDistrict.toLowerCase()
+    ) {
+      return false;
+    }
+    if (
+      qNorm &&
+      !`${i.legalName} ${i.city} ${i.district} ${i.state} ${i.address}`
+        .toLowerCase()
+        .includes(qNorm)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const filteredAll = hasInvalidLocationQuery
+    ? []
+    : radiusKm !== null
+      ? scoped.filter((i) => i.distanceKm !== null && i.distanceKm <= radiusKm)
+      : scoped;
+
+  const totalPages = Math.max(1, Math.ceil(filteredAll.length / PAGE_SIZE));
+  const safePage = Math.min(pageNum, totalPages);
+  const visible = filteredAll.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
+
+  // Group current page district-wise (keeping closest/state order)
   const groupedDistricts: Array<{
+    key: string;
+    state: string;
     district: string;
-    closestDistanceKm: number;
-    centres: typeof visible;
+    closestDistanceKm: number | null;
+    centres: DirectoryEntry[];
   }> = [];
-  const districtMap = new Map<string, typeof visible>();
+  const groupMap = new Map<string, (typeof groupedDistricts)[number]>();
   for (const inst of visible) {
-    const arr = districtMap.get(inst.district);
-    if (arr) arr.push(inst);
-    else districtMap.set(inst.district, [inst]);
+    const key = `${inst.state}::${inst.district}`;
+    const existing = groupMap.get(key);
+    if (existing) {
+      existing.centres.push(inst);
+      if (
+        inst.distanceKm !== null &&
+        (existing.closestDistanceKm === null ||
+          inst.distanceKm < existing.closestDistanceKm)
+      ) {
+        existing.closestDistanceKm = inst.distanceKm;
+      }
+    } else {
+      const entry = {
+        key,
+        state: inst.state,
+        district: inst.district,
+        closestDistanceKm: inst.distanceKm,
+        centres: [inst],
+      };
+      groupMap.set(key, entry);
+      groupedDistricts.push(entry);
+    }
   }
-  for (const [district, centres] of districtMap.entries()) {
-    groupedDistricts.push({
-      district,
-      closestDistanceKm: centres[0]!.distanceKm,
-      centres,
-    });
-  }
-  groupedDistricts.sort((a, b) => a.closestDistanceKm - b.closestDistanceKm);
 
-  const fallbackPool =
-    allVerified.length > 0 ? allVerified : allVerifiedAllDistricts;
+  const fallbackPool = (scoped.length > 0 ? scoped : allCombined).filter(
+    (i) => i.distanceKm !== null
+  );
   const nearestOutside =
     !hasInvalidLocationQuery && visible.length === 0 && fallbackPool.length > 0
       ? fallbackPool[0]!
@@ -168,49 +316,37 @@ export default async function BloodBanksPage({
   const nextStepKm =
     radiusKm !== null ? getNextExpandingRadius(radiusKm) : null;
 
-  const clearRadiusParams = new URLSearchParams();
-  if (matchedDistrict) clearRadiusParams.set("district", matchedDistrict.name);
-  if (placeQuery && !placeError) clearRadiusParams.set("place", placeQuery);
-  if (categoryFilter) clearRadiusParams.set("category", categoryFilter);
-  if (sp.lat?.trim() && sp.lng?.trim() && !coordError) {
-    clearRadiusParams.set("lat", sp.lat.trim());
-    clearRadiusParams.set("lng", sp.lng.trim());
+  // Build pagination & filter helper URLs
+  function buildHref(overrides: Record<string, string | null>) {
+    const params = new URLSearchParams();
+    const base: Record<string, string> = {};
+    if (matchedState) base.state = matchedState;
+    if (effectiveDistrict) base.district = effectiveDistrict;
+    if (categoryFilter) base.category = categoryFilter;
+    if (radiusKm !== null) base.radius = String(radiusKm);
+    if (qQuery) base.q = qQuery;
+    if (sp.lat?.trim() && sp.lng?.trim() && !coordError) {
+      base.lat = sp.lat.trim();
+      base.lng = sp.lng.trim();
+    }
+    for (const [k, v] of Object.entries(base)) params.set(k, v);
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v === null || v === "") params.delete(k);
+      else params.set(k, v);
+    }
+    const qs = params.toString();
+    return qs ? `/blood-banks?${qs}` : "/blood-banks";
   }
-  const clearRadiusHref =
-    clearRadiusParams.toString().length > 0
-      ? `/blood-banks?${clearRadiusParams.toString()}`
-      : "/blood-banks";
 
-  const expandAllDistrictsParams = new URLSearchParams();
-  if (categoryFilter) expandAllDistrictsParams.set("category", categoryFilter);
-  if (sp.lat?.trim() && sp.lng?.trim() && !coordError) {
-    expandAllDistrictsParams.set("lat", sp.lat.trim());
-    expandAllDistrictsParams.set("lng", sp.lng.trim());
-  } else if (matchedDistrict) {
-    expandAllDistrictsParams.set("lat", String(matchedDistrict.lat));
-    expandAllDistrictsParams.set("lng", String(matchedDistrict.lng));
+  // Coverage stats for Karnataka's 31 districts
+  const kaCentres = allCombined.filter((i) => i.state === "Karnataka");
+  const kaDistrictCounts = new Map<string, number>();
+  for (const c of kaCentres) {
+    kaDistrictCounts.set(c.district, (kaDistrictCounts.get(c.district) ?? 0) + 1);
   }
-  const expandAllDistrictsHref =
-    expandAllDistrictsParams.toString().length > 0
-      ? `/blood-banks?${expandAllDistrictsParams.toString()}`
-      : "/blood-banks";
-
-  const expandToNearestParams = new URLSearchParams(
-    matchedDistrict && allVerified.length === 0
-      ? expandAllDistrictsParams
-      : clearRadiusParams
-  );
-  const expandToNearestHref = nearestOutside
-    ? (() => {
-        expandToNearestParams.set(
-          "radius",
-          String(Math.ceil(nearestOutside.distanceKm + 1))
-        );
-        return `/blood-banks?${expandToNearestParams.toString()}`;
-      })()
-    : null;
-
-  const isDemoMode = getBackendMode() === "demo";
+  const kaCoveredCount = KARNATAKA_DISTRICTS.filter(
+    (d) => (kaDistrictCounts.get(d.name) ?? 0) > 0
+  ).length;
 
   return (
     <>
@@ -219,12 +355,14 @@ export default async function BloodBanksPage({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
             <h1 className="text-[32px] font-extrabold tracking-[-0.02em] text-[#19283E] md:text-[40px]">
-              Nearby blood banks &amp; hospitals
+              India blood banks &amp; hospitals directory
             </h1>
             <p className="mt-2 text-[16px] text-[#526074]">
-              Verified institutions ordered closest first from your chosen
-              Karnataka location. Pending or rejected registrations are excluded
-              from public listings.
+              Browse {OGD_SOURCE_META.statesCount} Indian States &amp; UTs (
+              {allCombined.length.toLocaleString("en-IN")} total listings: {" "}
+              {partnerItems.length} {isDemoMode ? "demo pilot" : "verified partner"} +{" "}
+              {historicItems.length.toLocaleString("en-IN")} historic Sep 2015 Open
+              Govt. directory entries).
             </p>
           </div>
           <a
@@ -233,39 +371,108 @@ export default async function BloodBanksPage({
             rel="noopener noreferrer"
             className="bc-btn-neutral !min-h-[42px] !text-[14px] shrink-0"
           >
-            Check official e-RaktKosh
+            Check live e-RaktKosh
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         </div>
 
-        {/* Karnataka district-wise, category & expanding radius filter (works with or without JS via GET) */}
+        {/* Honest historic source banner */}
+        <div
+          role="status"
+          className="mt-5 flex flex-wrap items-start gap-2.5 rounded-2xl border border-[#D9E2EC] bg-[#F5F8FC] px-4 py-3 text-[13px] text-[#1E3A5F]"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2B6CB0]" aria-hidden="true" />
+          <span>
+            <strong>Source disclosure:</strong> Entries labelled{" "}
+            <strong>Historic dir. · Sep 2015</strong> come from the uploaded{" "}
+            <code>Blood_bank_updated-sep_2015.xls</code> Open Government Data
+            snapshot. They do <strong>not</strong> contain live blood stock counts,
+            and entries marked <strong>Approx. district centre</strong> use the
+            official district headquarters because street GPS coordinates were
+            missing in the source file. Confirm phone numbers and availability
+            directly before travelling.
+          </span>
+        </div>
+
+        {/* Zero-JS GET filter form */}
         <form
-          key={`${matchedDistrict?.name ?? districtQuery}|${categoryFilter ?? ""}|${radiusKm ?? ""}|${sp.lat ?? ""}|${sp.lng ?? ""}`}
+          key={`${matchedState ?? ""}|${effectiveDistrict ?? ""}|${categoryFilter ?? ""}|${radiusKm ?? ""}|${qQuery}|${sp.lat ?? ""}|${sp.lng ?? ""}`}
           method="GET"
           action="/blood-banks"
-          className="bc-card mt-6 bg-white p-5 sm:p-6"
+          className="bc-card mt-5 bg-white p-5 sm:p-6"
         >
-          <div className="grid gap-4 md:grid-cols-[1.35fr_0.85fr_0.9fr_0.65fr_0.65fr_auto] md:items-end">
+          <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-6 lg:items-end">
+            <div>
+              <label
+                htmlFor="bb-state"
+                className="mb-1.5 block text-[14px] font-semibold text-[#19283E]"
+              >
+                State / UT ({OGD_STATES.length})
+              </label>
+              <select
+                id="bb-state"
+                name="state"
+                defaultValue={matchedState ?? ""}
+                className="bc-input"
+              >
+                <option value="">All states &amp; UTs</option>
+                {OGD_STATES.map((s) => (
+                  <option key={s.name} value={s.name}>
+                    {s.name} ({s.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div>
               <label
                 htmlFor="bb-district"
                 className="mb-1.5 block text-[14px] font-semibold text-[#19283E]"
               >
-                Karnataka district (31)
+                {isKarnatakaScope ? "Karnataka district (31)" : "District"}
               </label>
-              <select
-                id="bb-district"
-                name="district"
-                defaultValue={matchedDistrict?.name ?? ""}
-                className="bc-input"
+              {isKarnatakaScope ? (
+                <select
+                  id="bb-district"
+                  name="district"
+                  defaultValue={matchedKaDistrict?.name ?? ""}
+                  className="bc-input"
+                >
+                  <option value="">All districts</option>
+                  {KARNATAKA_DISTRICTS.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.hq !== d.name ? `${d.name} (${d.hq})` : d.name} ·{" "}
+                      {kaDistrictCounts.get(d.name) ?? 0}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="bb-district"
+                  name="district"
+                  type="text"
+                  defaultValue={effectiveDistrict ?? ""}
+                  placeholder="Optional district name"
+                  className="bc-input"
+                />
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="bb-q"
+                className="mb-1.5 block text-[14px] font-semibold text-[#19283E]"
               >
-                <option value="">All districts (expand by radius)</option>
-                {KARNATAKA_DISTRICTS.map((d) => (
-                  <option key={d.name} value={d.name}>
-                    {d.hq !== d.name ? `${d.name} (${d.hq})` : d.name} · {d.labelKn}
-                  </option>
-                ))}
-              </select>
+                Search name / town
+              </label>
+              <input
+                id="bb-q"
+                name="q"
+                type="search"
+                defaultValue={qQuery}
+                placeholder="e.g. Red Cross, AIIMS"
+                className="bc-input"
+              />
             </div>
 
             <div>
@@ -303,50 +510,10 @@ export default async function BloodBanksPage({
                 <option value="">All listed centres</option>
                 {EXPANDING_RADIUS_STEPS.map((km) => (
                   <option key={km} value={String(km)}>
-                    {km === 600 ? "Expand up to 600 km (all Karnataka)" : `Within ${km} km`}
+                    Within {km} km
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="bb-lat"
-                className="mb-1.5 block text-[14px] font-semibold text-[#19283E]"
-              >
-                Lat <span className="font-normal text-[#526074]">(opt.)</span>
-              </label>
-              <input
-                id="bb-lat"
-                name="lat"
-                type="number"
-                step="any"
-                min={-90}
-                max={90}
-                defaultValue={sp.lat ?? ""}
-                placeholder="12.5218"
-                className="bc-input"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="bb-lng"
-                className="mb-1.5 block text-[14px] font-semibold text-[#19283E]"
-              >
-                Lng <span className="font-normal text-[#526074]">(opt.)</span>
-              </label>
-              <input
-                id="bb-lng"
-                name="lng"
-                type="number"
-                step="any"
-                min={-180}
-                max={180}
-                defaultValue={sp.lng ?? ""}
-                placeholder="76.8951"
-                className="bc-input"
-              />
             </div>
 
             <button
@@ -367,6 +534,11 @@ export default async function BloodBanksPage({
               {placeError}
             </p>
           )}
+          {stateError && (
+            <p role="alert" className="mt-3 text-[13px] font-medium text-[#751D29]">
+              {stateError}
+            </p>
+          )}
           {districtError && (
             <p role="alert" className="mt-3 text-[13px] font-medium text-[#751D29]">
               {districtError}
@@ -382,10 +554,10 @@ export default async function BloodBanksPage({
               {radiusError}
             </p>
           )}
-          {!isWithinKarnataka(origin) && !hasInvalidLocationQuery && (
+          {!isWithinKarnataka(origin) && !matchedState && !hasInvalidLocationQuery && (
             <p role="status" className="mt-3 text-[13px] text-[#734809]">
-              Coordinates appear outside Karnataka — showing distances from your
-              entered point.
+              Distances measured from {originLabel} across all listed Indian
+              states &amp; UTs.
             </p>
           )}
         </form>
@@ -393,27 +565,33 @@ export default async function BloodBanksPage({
         <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[14px] text-[#526074]">
           <p>
             {hasInvalidLocationQuery ? (
-              <span>Fix the location or coordinates above to view distances.</span>
+              <span>Fix the location or filters above to view listings.</span>
             ) : (
               <>
-                Showing <strong className="text-[#19283E]">{visible.length}</strong>{" "}
-                of {allVerifiedAllDistricts.length} verified centre
-                {allVerifiedAllDistricts.length === 1 ? "" : "s"} across{" "}
-                <strong className="text-[#19283E]">{groupedDistricts.length}</strong>{" "}
-                district{groupedDistricts.length === 1 ? "" : "s"}, sorted closest first from{" "}
-                <strong className="text-[#19283E]">{originLabel}</strong>
-                {matchedDistrict ? ` (filtered to ${matchedDistrict.name} district)` : ""}
-                {radiusKm !== null ? ` within ${radiusKm} km` : ""}.
-                {isDemoMode ? " (Demo listings — not live hospital directory.)" : ""}
+                Showing{" "}
+                <strong className="text-[#19283E]">
+                  {filteredAll.length === 0
+                    ? 0
+                    : `${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(safePage * PAGE_SIZE, filteredAll.length)}`}
+                </strong>{" "}
+                of{" "}
+                <strong className="text-[#19283E]">
+                  {filteredAll.length.toLocaleString("en-IN")}
+                </strong>{" "}
+                matching centres
+                {matchedState ? ` in ${matchedState}` : " across all 36 States & UTs"}
+                {effectiveDistrict ? ` · ${effectiveDistrict}` : ""}
+                {radiusKm !== null ? ` within ${radiusKm} km of ${originLabel}` : ""}
+                {qQuery ? ` matching “${qQuery}”` : ""}.
               </>
             )}
           </p>
-          {(matchedDistrict || districtQuery || placeQuery || categoryFilter || radiusKm !== null || sp.lat || sp.lng) && (
+          {(matchedState || effectiveDistrict || categoryFilter || qQuery || radiusKm !== null || sp.lat || sp.lng) && (
             <Link
               href="/blood-banks"
               className="font-semibold text-[#BE2142] hover:underline"
             >
-              Show all centres
+              Reset filters
             </Link>
           )}
         </div>
@@ -422,234 +600,266 @@ export default async function BloodBanksPage({
           <div className="bc-card mt-5 bg-white p-8 text-center space-y-3">
             <p className="text-[18px] font-bold text-[#19283E]">
               {hasInvalidLocationQuery
-                ? "Enter a valid Karnataka district, location, or coordinates to view nearby centres."
-                : matchedDistrict && allVerified.length === 0
-                  ? `No verified centres listed in ${matchedDistrict.name} district yet.`
-                  : radiusKm !== null
-                    ? `No verified centres within ${radiusKm} km of ${originLabel}.`
-                    : "No verified centres are listed yet."}
+                ? "Enter a valid state, district, or coordinates to view listings."
+                : radiusKm !== null
+                  ? `No mapped centres within ${radiusKm} km of ${originLabel}.`
+                  : "No matching blood banks or hospitals found."}
             </p>
-            {nearestOutside && (
+            {nearestOutside && nearestOutside.distanceKm !== null && (
               <p className="text-[15px] text-[#526074]">
-                The closest verified centre currently listed is{" "}
+                The closest mapped centre is{" "}
                 <strong>{nearestOutside.legalName}</strong> (
-                {nearestOutside.district} district · {nearestOutside.locality}),{" "}
+                {nearestOutside.district}, {nearestOutside.state}),{" "}
                 <strong>{nearestOutside.distanceKm.toFixed(1)} km away</strong>.
               </p>
             )}
             <div className="flex flex-wrap justify-center gap-2.5 pt-1">
-              {expandToNearestHref && nearestOutside && (
+              {nearestOutside && nearestOutside.distanceKm !== null && (
                 <Link
-                  href={expandToNearestHref}
+                  href={buildHref({
+                    radius: String(Math.ceil(nearestOutside.distanceKm + 2)),
+                    page: null,
+                  })}
                   className="bc-btn-primary !min-h-[42px] !text-[14px]"
                 >
-                  Expand to {Math.ceil(nearestOutside.distanceKm + 1)} km
-                  {matchedDistrict && allVerified.length === 0
-                    ? ` across districts (${nearestOutside.district})`
-                    : " (nearest centre)"}
-                </Link>
-              )}
-              {matchedDistrict && (
-                <Link
-                  href={expandAllDistrictsHref}
-                  className="bc-btn-secondary !min-h-[42px] !text-[14px]"
-                >
-                  Expand to all districts
+                  Expand to {Math.ceil(nearestOutside.distanceKm + 2)} km
                 </Link>
               )}
               {nextStepKm !== null && !nearestOutside && (
                 <Link
-                  href={`${clearRadiusHref}${clearRadiusHref.includes("?") ? "&" : "?"}radius=${nextStepKm}`}
+                  href={buildHref({ radius: String(nextStepKm), page: null })}
                   className="bc-btn-secondary !min-h-[42px] !text-[14px]"
                 >
                   Expand to {nextStepKm} km
                 </Link>
               )}
               <Link
-                href={clearRadiusHref}
+                href={buildHref({ radius: null, page: null })}
                 className="bc-btn-neutral !min-h-[42px] !text-[14px]"
               >
-                Show all listed centres
+                Show all without radius limit
               </Link>
-              {!hasInvalidLocationQuery && (
-                <Link
-                  href={`/find-blood?lat=${encodeURIComponent(
-                    String(origin.lat)
-                  )}&lng=${encodeURIComponent(String(origin.lng))}&radius=${
-                    nearestOutside
-                      ? Math.ceil(nearestOutside.distanceKm + 1)
-                      : 25
-                  }`}
-                  className="bc-btn-neutral !min-h-[42px] !text-[14px]"
-                >
-                  Open expanding map search
-                </Link>
-              )}
             </div>
           </div>
         ) : (
           <div className="mt-6 space-y-8">
             {groupedDistricts.map((group) => (
-              <section key={group.district} className="space-y-4">
+              <section key={group.key} className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E0D8] pb-2">
                   <h2 className="text-[20px] font-extrabold text-[#19283E]">
-                    {group.district} district
+                    {group.district}
+                    <span className="ml-2 text-[15px] font-semibold text-[#526074]">
+                      · {group.state}
+                    </span>
                   </h2>
                   <span className="text-[13px] font-semibold text-[#526074]">
-                    {group.centres.length} verified centre
-                    {group.centres.length === 1 ? "" : "s"} · closest{" "}
-                    {group.closestDistanceKm.toFixed(1)} km
+                    {group.centres.length} shown on page
+                    {group.closestDistanceKm !== null
+                      ? ` · closest ${group.closestDistanceKm.toFixed(1)} km`
+                      : " · GPS unavailable in source"}
                   </span>
                 </div>
 
                 <div className="grid gap-5 md:grid-cols-2">
-                  {group.centres.map((inst, idx) => (
-                    <article key={inst.id} className="bc-card p-6">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="space-y-1">
-                          <h3 className="text-[20px] font-bold text-[#19283E]">
-                            {inst.legalName}
-                          </h3>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {idx === 0 && group === groupedDistricts[0] && (
-                              <span className="inline-block rounded-full bg-[#E6F5ED] px-2.5 py-0.5 text-[12px] font-semibold text-[#115E36]">
-                                Closest to {originLabel}
+                  {group.centres.map((inst) => {
+                    const isHistoric = inst.dataSource === "ogd_sep_2015";
+                    const isApproxPin = inst.locationPrecision === "district_approx";
+                    const mapHref =
+                      inst.location && inst.locationPrecision === "source"
+                        ? `https://www.openstreetmap.org/?mlat=${inst.location.lat}&mlon=${inst.location.lng}#map=15/${inst.location.lat}/${inst.location.lng}`
+                        : `https://www.openstreetmap.org/search?query=${encodeURIComponent(
+                            `${inst.legalName}, ${inst.address}, ${inst.state}`
+                          )}`;
+                    return (
+                      <article key={inst.id} className="bc-card p-6">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="space-y-1">
+                            <h3 className="text-[19px] font-bold text-[#19283E]">
+                              {inst.legalName}
+                            </h3>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-block rounded-full bg-[#F0EDE8] px-2.5 py-0.5 text-[12px] font-semibold text-[#526074]">
+                                {inst.categoryLabel ||
+                                  (inst.type === "blood_bank"
+                                    ? "Blood bank"
+                                    : "Hospital")}
                               </span>
-                            )}
-                            <span className="inline-block rounded-full bg-[#F0EDE8] px-2.5 py-0.5 text-[12px] font-semibold text-[#526074]">
-                              {inst.type === "blood_bank" ? "Blood bank" : "Hospital"}
-                            </span>
-                            <span className="inline-block rounded-full bg-[#EDF4FB] px-2.5 py-0.5 text-[12px] font-semibold text-[#19283E]">
-                              {inst.district}
-                            </span>
+                              <span className="inline-block rounded-full bg-[#EDF4FB] px-2.5 py-0.5 text-[12px] font-semibold text-[#19283E]">
+                                {inst.district}
+                              </span>
+                              {isApproxPin && (
+                                <span className="inline-block rounded-full border border-[#E8D2A3] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#734809]">
+                                  Approx. district pin
+                                </span>
+                              )}
+                              {inst.locationPrecision === "none" && (
+                                <span className="inline-block rounded-full bg-[#F0EDE8] px-2 py-0.5 text-[11px] font-semibold text-[#526074]">
+                                  No GPS in source
+                                </span>
+                              )}
+                            </div>
                           </div>
+                          {isHistoric ? (
+                            <StatusBadge
+                              variant="pending"
+                              label="Historic dir. · Sep 2015"
+                            />
+                          ) : inst.dataSource === "demo" ? (
+                            <StatusBadge variant="verified" label="Demo partner" />
+                          ) : (
+                            <StatusBadge variant="verified" label="Verified listing" />
+                          )}
                         </div>
-                        <StatusBadge variant="verified" label="Verified listing" />
-                      </div>
 
-                      <div className="mt-4 space-y-2 text-[15px] text-[#526074]">
-                        <p className="flex items-start gap-2">
-                          <MapPin
-                            className="mt-1 h-4 w-4 shrink-0 text-[#BE2142]"
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {inst.address} ({inst.distanceKm.toFixed(1)} km from{" "}
-                            {originLabel})
-                          </span>
-                        </p>
-                        <p className="flex items-center gap-2">
-                          <Phone
-                            className="h-4 w-4 shrink-0 text-[#526074]"
-                            aria-hidden="true"
-                          />
-                          <a
-                            href={`tel:${inst.contactPhone.replace(/\s+/g, "")}`}
-                            className="font-semibold text-[#19283E] hover:text-[#BE2142]"
-                          >
-                            {inst.contactPhone}
-                          </a>
-                        </p>
-                        {inst.hours && (
+                        <div className="mt-4 space-y-2 text-[14px] text-[#526074]">
+                          <p className="flex items-start gap-2">
+                            <MapPin
+                              className="mt-0.5 h-4 w-4 shrink-0 text-[#BE2142]"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {inst.address}
+                              {inst.distanceKm !== null
+                                ? ` (${isApproxPin ? "≈ " : ""}${inst.distanceKm.toFixed(1)} km from ${originLabel})`
+                                : ""}
+                            </span>
+                          </p>
                           <p className="flex items-center gap-2">
-                            <Clock
+                            <Phone
                               className="h-4 w-4 shrink-0 text-[#526074]"
                               aria-hidden="true"
                             />
-                            <span>{inst.hours}</span>
+                            {inst.contactPhone ? (
+                              <a
+                                href={`tel:${inst.contactPhone.split(/[,;/]/)[0]!.replace(/\s+/g, "")}`}
+                                className="font-semibold text-[#19283E] hover:text-[#BE2142]"
+                              >
+                                {inst.contactPhone}
+                              </a>
+                            ) : (
+                              <span>Phone not listed in source</span>
+                            )}
                           </p>
-                        )}
-                      </div>
+                          {inst.hours && (
+                            <p className="flex items-center gap-2">
+                              <Clock
+                                className="h-4 w-4 shrink-0 text-[#526074]"
+                                aria-hidden="true"
+                              />
+                              <span>{inst.hours}</span>
+                            </p>
+                          )}
+                        </div>
 
-                      <div className="mt-5 flex flex-wrap items-center gap-3">
-                        <Link
-                          href={`/find-blood?lat=${encodeURIComponent(
-                            String(inst.location.lat)
-                          )}&lng=${encodeURIComponent(
-                            String(inst.location.lng)
-                          )}&radius=25`}
-                          className="bc-btn-secondary !min-h-[42px] !text-[14px]"
-                        >
-                          View reported stock nearby
-                        </Link>
-                        <a
-                          href={`https://www.openstreetmap.org/?mlat=${inst.location.lat}&mlon=${inst.location.lng}#map=15/${inst.location.lat}/${inst.location.lng}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[14px] font-semibold text-[#BE2142] hover:underline"
-                        >
-                          OpenStreetMap
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        </a>
-                      </div>
-                    </article>
-                  ))}
+                        <div className="mt-5 flex flex-wrap items-center gap-3">
+                          {inst.location && (
+                            <Link
+                              href={`/find-blood?state=${encodeURIComponent(
+                                inst.state
+                              )}&lat=${encodeURIComponent(
+                                String(inst.location.lat)
+                              )}&lng=${encodeURIComponent(
+                                String(inst.location.lng)
+                              )}&radius=25`}
+                              className="bc-btn-secondary !min-h-[40px] !text-[13px]"
+                            >
+                              Search nearby
+                            </Link>
+                          )}
+                          <a
+                            href={mapHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#BE2142] hover:underline"
+                          >
+                            {inst.locationPrecision === "source"
+                              ? "OpenStreetMap"
+                              : "Search map"}
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </a>
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
               </section>
             ))}
 
-            {(matchedDistrict || nextStepKm !== null) && (
-              <div className="bc-card flex flex-wrap items-center justify-between gap-3 bg-[#FCFBF9] p-4">
-                <p className="text-[14px] text-[#526074]">
-                  {matchedDistrict
-                    ? `Showing ${matchedDistrict.name} district only. Expand outward to see neighboring districts.`
-                    : `Showing centres within ${radiusKm} km. Expand radius to include more districts.`}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {matchedDistrict && (
+            {/* Pagination */}
+            {totalPages > 1 && (
+              <nav
+                aria-label="Directory pagination"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5E0D8] bg-white px-5 py-3.5"
+              >
+                <span className="text-[14px] text-[#526074]">
+                  Page <strong className="text-[#19283E]">{safePage}</strong> of{" "}
+                  <strong className="text-[#19283E]">{totalPages}</strong>
+                </span>
+                <div className="flex gap-2">
+                  {safePage > 1 && (
                     <Link
-                      href={expandAllDistrictsHref}
-                      className="bc-btn-primary !min-h-[40px] !px-4 !text-[13px]"
+                      href={buildHref({ page: String(safePage - 1) })}
+                      className="bc-btn-neutral !min-h-[40px] !px-4 !text-[13px]"
                     >
-                      Include neighboring districts
+                      Previous
                     </Link>
                   )}
-                  {nextStepKm !== null && (
+                  {safePage < totalPages && (
                     <Link
-                      href={`${clearRadiusHref}${clearRadiusHref.includes("?") ? "&" : "?"}radius=${nextStepKm}`}
-                      className="bc-btn-secondary !min-h-[40px] !px-4 !text-[13px]"
+                      href={buildHref({ page: String(safePage + 1) })}
+                      className="bc-btn-primary !min-h-[40px] !px-4 !text-[13px]"
                     >
-                      Expand to {nextStepKm} km
+                      Next page
                     </Link>
                   )}
                 </div>
-              </div>
+              </nav>
             )}
           </div>
         )}
 
-        {/* All 31 Karnataka districts coverage index (zero invented centres) */}
+        {/* All 36 Indian States & UTs index */}
         <details className="mt-8 bc-card bg-white p-5">
           <summary className="cursor-pointer text-[15px] font-bold text-[#19283E]">
-            District-wise coverage across all 31 Karnataka districts (
-            {new Set(allVerifiedAllDistricts.map((i) => i.district)).size} with
-            verified centres ·{" "}
-            {KARNATAKA_DISTRICTS.length -
-              new Set(
-                allVerifiedAllDistricts
-                  .map((i) => i.district)
-                  .filter((name) =>
-                    KARNATAKA_DISTRICTS.some(
-                      (kd) => kd.name.toLowerCase() === name.toLowerCase()
-                    )
-                  )
-              ).size}{" "}
-            awaiting onboarding)
+            Browse all {OGD_STATES.length} Indian States &amp; UTs (
+            {OGD_SOURCE_META.retainedCount.toLocaleString("en-IN")} Sep 2015
+            listings)
+          </summary>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {OGD_STATES.map((s) => (
+              <Link
+                key={s.name}
+                href={`/blood-banks?state=${encodeURIComponent(s.name)}`}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[#E5E0D8] bg-[#FCFBF9] px-3 py-2 text-[13px] text-[#19283E] hover:border-[#BE2142]"
+              >
+                <span className="truncate font-semibold">{s.name}</span>
+                <span className="shrink-0 text-[11px] font-semibold text-[#115E36]">
+                  {s.count}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </details>
+
+        {/* All 31 Karnataka districts coverage index */}
+        <details className="mt-4 bc-card bg-white p-5">
+          <summary className="cursor-pointer text-[15px] font-bold text-[#19283E]">
+            Karnataka district-wise coverage ({kaCoveredCount}/31 districts listed
+            · {KARNATAKA_DISTRICTS.length - kaCoveredCount} with 0 in Sep 2015
+            snapshot)
           </summary>
           <p className="mt-2 text-[13px] text-[#526074]">
-            Only verified centres actually present in this database are counted
-            below — no centres or stock are invented. Click any district to
-            filter or check official e-RaktKosh listings.
+            Counts combine BloodConnect {isDemoMode ? "demo pilot " : "partner "}
+            centres and the uploaded Sep 2015 Open Govt. Blood Bank Directory.
+            Click any district to inspect its entries.
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {KARNATAKA_DISTRICTS.map((d) => {
-              const count = allVerifiedAllDistricts.filter(
-                (i) => i.district.toLowerCase() === d.name.toLowerCase()
-              ).length;
+              const count = kaDistrictCounts.get(d.name) ?? 0;
               return (
                 <Link
                   key={d.name}
-                  href={`/blood-banks?district=${encodeURIComponent(d.name)}`}
+                  href={`/blood-banks?state=Karnataka&district=${encodeURIComponent(d.name)}`}
                   className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[13px] ${
                     count > 0
                       ? "border-[#B6E0C9] bg-[#F2FBF6] text-[#115E36] hover:border-[#18834B]"
@@ -660,7 +870,7 @@ export default async function BloodBanksPage({
                     {d.hq !== d.name ? `${d.name} (${d.hq})` : d.name}
                   </span>
                   <span className="shrink-0 text-[11px] font-semibold">
-                    {count > 0 ? `${count} verified` : "0 yet"}
+                    {count > 0 ? `${count} listed` : "0 in snapshot"}
                   </span>
                 </Link>
               );
@@ -670,10 +880,9 @@ export default async function BloodBanksPage({
 
         <p className="mt-6 rounded-xl border border-[#E5E0D8] bg-[#FCFBF9] px-4 py-3 text-[13px] text-[#526074]">
           <strong className="text-[#19283E]">Data scope:</strong> BloodConnect
-          is not integrated live with e-RaktKosh. Blood-component stock (PRBC,
-          platelets, FFP) and donation camp schedules are not yet stored here.
-          For statewide directory lookup, component stock, and upcoming camps,
-          visit the official portal at{" "}
+          is not integrated live with e-RaktKosh. Historic Open Govt. Directory
+          records (Sep 2015) carry no live unit counts, blood-component stock, or
+          camp schedules. For live official lookup, visit{" "}
           <a
             href="https://eraktkosh.mohfw.gov.in/eraktkoshPortal/"
             target="_blank"
@@ -687,12 +896,12 @@ export default async function BloodBanksPage({
 
         <div className="mt-6 bc-card bg-[#FCFBF9] p-6">
           <h2 className="text-[18px] font-bold text-[#19283E]">
-            Operate a licensed hospital or blood bank in Karnataka?
+            Operate a licensed hospital or blood bank?
           </h2>
           <p className="mt-1.5 text-[15px] text-[#526074]">
-            Register your facility for verification. Stock publishing and clinical
-            verification stay disabled until an administrator approves your
-            submitted details.
+            Register your facility for verification to publish live blood-group
+            availability. Stock publishing stays disabled until an administrator
+            approves your submitted details.
           </p>
           <div className="mt-4">
             <Link href="/register?role=hospital" className="bc-btn-primary">

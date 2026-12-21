@@ -1,4 +1,10 @@
 import { getSessionUser } from "@/lib/auth/session";
+import {
+  OGD_SOURCE_META,
+  OGD_STATES,
+  findOgdStateByName,
+  getCenterForOgdState,
+} from "@/lib/db/ogd-directory";
 import { getBackendMode } from "@/lib/env";
 import {
   MANDYA_CENTER,
@@ -9,6 +15,7 @@ import {
 import {
   countAvailableCompatibleDonors,
   queryPublicStock,
+  queryUnmappedDirectoryCentres,
   summarizeVerifiedCentresFromOrigin,
 } from "@/lib/services/stock-service";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -26,6 +33,7 @@ export default async function FindBloodPage({
 }: {
   searchParams: Promise<{
     group?: string;
+    state?: string;
     radius?: string;
     district?: string;
     lat?: string;
@@ -35,7 +43,12 @@ export default async function FindBloodPage({
 }) {
   const sp = await searchParams;
   const initialGroup = sp.group ? normalizeBloodGroup(sp.group) : null;
-  const matchedDistrict = sp.district ? findDistrictByName(sp.district) : null;
+  const matchedState = sp.state ? findOgdStateByName(sp.state) : null;
+  const isKarnatakaScope = !matchedState || matchedState === "Karnataka";
+  const matchedKaDistrict = sp.district ? findDistrictByName(sp.district) : null;
+  const effectiveDistrict = matchedKaDistrict?.name ?? (
+    !isKarnatakaScope && sp.district?.trim() ? sp.district.trim() : null
+  );
 
   const parsedRadius = sp.radius ? Number(sp.radius) : 25;
   const initialRadiusKm =
@@ -56,8 +69,11 @@ export default async function FindBloodPage({
   } else if (sp.place) {
     const matched = findPlaceByName(sp.place);
     if (matched) initialOrigin = { lat: matched.lat, lng: matched.lng };
-  } else if (matchedDistrict) {
-    initialOrigin = { lat: matchedDistrict.lat, lng: matchedDistrict.lng };
+  } else if (matchedKaDistrict) {
+    initialOrigin = { lat: matchedKaDistrict.lat, lng: matchedKaDistrict.lng };
+  } else if (matchedState) {
+    const stateCenter = getCenterForOgdState(matchedState);
+    if (stateCenter) initialOrigin = stateCenter;
   }
 
   const [user, initialResults, summary, initialDonorCount] = await Promise.all([
@@ -66,13 +82,20 @@ export default async function FindBloodPage({
       bloodGroup: initialGroup,
       origin: initialOrigin,
       maxDistanceKm: initialRadiusKm,
-      district: matchedDistrict?.name ?? null,
+      state: matchedState,
+      district: effectiveDistrict,
+      includeHistoricDirectory: true,
       sortBy: "distance",
+      maxCentres: 80,
     }),
     summarizeVerifiedCentresFromOrigin(
       initialOrigin,
       initialRadiusKm,
-      matchedDistrict?.name ?? null
+      effectiveDistrict,
+      {
+        stateFilter: matchedState,
+        includeHistoricDirectory: true,
+      }
     ),
     countAvailableCompatibleDonors({
       origin: initialOrigin,
@@ -80,6 +103,15 @@ export default async function FindBloodPage({
       bloodGroup: initialGroup,
     }),
   ]);
+
+  const initialUnmapped =
+    matchedState || effectiveDistrict
+      ? queryUnmappedDirectoryCentres({
+          state: matchedState,
+          district: effectiveDistrict,
+          limit: 60,
+        })
+      : { total: 0, items: [] };
 
   const canCreateRequest =
     user &&
@@ -102,24 +134,35 @@ export default async function FindBloodPage({
       ? "Open donor dashboard"
       : "Sign in to request blood";
 
-  const centresInRange = new Set(initialResults.map((r) => r.institutionId)).size;
-
   return (
     <>
       <SiteHeader user={user} />
       <main id="main-content" className="bc-container flex-1 py-8 md:py-12">
         <FindBloodClient
           initialGroup={initialGroup ?? ""}
-          initialDistrict={matchedDistrict?.name ?? ""}
+          initialState={matchedState ?? ""}
+          initialDistrict={effectiveDistrict ?? ""}
           initialRadiusKm={initialRadiusKm}
           initialOrigin={initialOrigin}
           initialResults={initialResults}
+          initialCentresInRangeTotal={summary.centresInRangeTotal}
           initialTotalVerifiedCentres={summary.totalVerifiedCentres}
+          initialTotalDirectoryCentres={summary.totalDirectoryCentres}
           initialNearestOutside={
-            centresInRange === 0 ? summary.nearestCentre : null
+            summary.centresInRangeTotal === 0 ? summary.nearestCentre : null
           }
           initialNextOutside={summary.nextOutsideCentre}
           initialDistrictBreakdown={summary.districtBreakdown}
+          initialStateBreakdown={summary.stateBreakdown}
+          initialUnmappedCount={initialUnmapped.total}
+          initialUnmappedCentres={initialUnmapped.items}
+          statesCatalog={OGD_STATES}
+          historicSourceMeta={{
+            name: OGD_SOURCE_META.name,
+            snapshotDate: OGD_SOURCE_META.snapshotDate,
+            retainedCount: OGD_SOURCE_META.retainedCount,
+            statesCount: OGD_SOURCE_META.statesCount,
+          }}
           initialDonorCount={initialDonorCount}
           actionHref={actionHref}
           actionLabel={actionLabel}

@@ -1,5 +1,12 @@
 import { getStore } from "../db";
 import {
+  OGD_SOURCE_META,
+  formatOgdAddress,
+  formatOgdPhone,
+  listOgdCentres,
+  type OgdBloodBankEntry,
+} from "../db/ogd-directory";
+import {
   BLOOD_GROUPS,
   MANDYA_CENTER,
   findDistrictByName,
@@ -8,8 +15,27 @@ import {
   resolveDistrictForPlace,
 } from "../domain/blood";
 import { isAvailabilityFresh, isIntervalEligible } from "../domain/matching";
-import { getEscalationTimings } from "../env";
+import { getBackendMode, getEscalationTimings } from "../env";
 import type { BloodGroup, GeoPoint, PublicStockResult } from "../types";
+
+export interface UnmappedDirectoryCentre {
+  institutionId: string;
+  institutionName: string;
+  type: "hospital" | "blood_bank";
+  state: string;
+  district: string;
+  city: string;
+  address: string;
+  pincode?: string;
+  contactPhone: string;
+  helpline?: string;
+  email?: string;
+  website?: string;
+  categoryLabel?: string;
+  hours?: string;
+  dataSource: "ogd_sep_2015";
+  locationPrecision: "none";
+}
 
 export function classifyStockFreshness(params: {
   verified: boolean;
@@ -33,9 +59,12 @@ export async function queryPublicStock(params: {
   bloodGroup?: BloodGroup | null;
   origin?: GeoPoint;
   maxDistanceKm?: number;
+  state?: string | null;
   district?: string | null;
   includeUnverified?: boolean;
+  includeHistoricDirectory?: boolean;
   sortBy?: "freshness" | "distance";
+  maxCentres?: number;
 }): Promise<PublicStockResult[]> {
   const store = getStore();
   const [institutions, allStock] = await Promise.all([
@@ -43,8 +72,10 @@ export async function queryPublicStock(params: {
     store.listAllStock(),
   ]);
   const { stockFreshnessHours } = getEscalationTimings();
+  const isDemo = getBackendMode() === "demo";
   const origin = params.origin ?? MANDYA_CENTER;
   const now = new Date();
+  const targetState = params.state?.trim() || null;
   const targetDistrict = params.district
     ? findDistrictByName(params.district)?.name ?? params.district.trim()
     : null;
@@ -62,6 +93,12 @@ export async function queryPublicStock(params: {
     }
     const verified = inst.verificationStatus === "verified";
     if (!verified && !params.includeUnverified) continue;
+
+    // Partner/demo pilot records are all in Karnataka
+    const instState = "Karnataka";
+    if (targetState && instState.toLowerCase() !== targetState.toLowerCase()) {
+      continue;
+    }
 
     const district = resolveDistrictForPlace(inst.city, inst.locality);
     if (
@@ -88,12 +125,15 @@ export async function queryPublicStock(params: {
         locality: inst.locality,
         city: inst.city,
         district,
+        state: instState,
         address: inst.address,
         contactPhone: inst.contactPhone,
         hours: inst.hours,
         location: inst.location,
         distanceKm,
         verified,
+        dataSource: isDemo ? "demo" : "partner",
+        locationPrecision: "source",
         bloodGroup: bg,
         availableUnits,
         reservedUnits: entry?.reservedUnits ?? 0,
@@ -106,6 +146,53 @@ export async function queryPublicStock(params: {
           freshnessHours: stockFreshnessHours,
           now,
         }),
+      });
+    }
+  }
+
+  // Merge historic Open Government Data India directory records (Sep 2015) with valid coordinates.
+  // Stock is ALWAYS `null` / `unreported` — never invented.
+  if (params.includeHistoricDirectory) {
+    const ogdRows = listOgdCentres({
+      state: targetState,
+      district: targetDistrict,
+      requireCoordinates: true,
+    });
+    for (const row of ogdRows) {
+      const loc = { lat: row.lat!, lng: row.lng! };
+      const distanceKm = haversineKm(origin, loc);
+      if (params.maxDistanceKm !== undefined && distanceKm > params.maxDistanceKm) {
+        continue;
+      }
+      const bg: BloodGroup = params.bloodGroup ?? "O+";
+      results.push({
+        institutionId: row.id,
+        institutionName: row.name,
+        type: row.type,
+        locality: row.city || row.district,
+        city: row.city || row.district,
+        district: row.district,
+        state: row.state,
+        address: formatOgdAddress(row),
+        pincode: row.pincode || undefined,
+        contactPhone: formatOgdPhone(row),
+        helpline: row.helpline || undefined,
+        email: row.email || undefined,
+        website: row.website || undefined,
+        categoryLabel: row.category || undefined,
+        hours: row.hours || undefined,
+        location: loc,
+        distanceKm,
+        verified: false,
+        dataSource: "ogd_sep_2015",
+        locationPrecision: row.locationPrecision,
+        allGroupsSummary: !params.bloodGroup,
+        bloodGroup: bg,
+        availableUnits: null,
+        reservedUnits: 0,
+        issuedUnits: 0,
+        lastUpdatedAt: null,
+        freshnessState: "unreported",
       });
     }
   }
@@ -135,32 +222,98 @@ export async function queryPublicStock(params: {
     });
   }
 
+  if (params.maxCentres && params.maxCentres > 0) {
+    const allowedIds = new Set<string>();
+    const capped: PublicStockResult[] = [];
+    for (const r of results) {
+      if (!allowedIds.has(r.institutionId)) {
+        if (allowedIds.size >= params.maxCentres) continue;
+        allowedIds.add(r.institutionId);
+      }
+      capped.push(r);
+    }
+    return capped;
+  }
+
   return results;
+}
+
+export function queryUnmappedDirectoryCentres(params: {
+  state?: string | null;
+  district?: string | null;
+  category?: "blood_bank" | "hospital" | null;
+  limit?: number;
+}): { total: number; items: UnmappedDirectoryCentre[] } {
+  const unmapped: OgdBloodBankEntry[] = listOgdCentres({
+    state: params.state ?? null,
+    district: params.district ?? null,
+    category: params.category ?? null,
+  }).filter((c) => c.locationPrecision === "none");
+
+  const limit = params.limit ?? 50;
+  return {
+    total: unmapped.length,
+    items: unmapped.slice(0, limit).map((row) => ({
+      institutionId: row.id,
+      institutionName: row.name,
+      type: row.type,
+      state: row.state,
+      district: row.district,
+      city: row.city || row.district,
+      address: formatOgdAddress(row),
+      pincode: row.pincode || undefined,
+      contactPhone: formatOgdPhone(row),
+      helpline: row.helpline || undefined,
+      email: row.email || undefined,
+      website: row.website || undefined,
+      categoryLabel: row.category || undefined,
+      hours: row.hours || undefined,
+      dataSource: "ogd_sep_2015",
+      locationPrecision: "none",
+    })),
+  };
 }
 
 export interface DistrictSummaryEntry {
   district: string;
+  state?: string;
   centresInRange: number;
   totalVerified: number;
   closestDistanceKm: number;
 }
 
+export interface StateSummaryEntry {
+  state: string;
+  totalListed: number;
+  mappedInRange: number;
+  closestDistanceKm: number | null;
+}
+
 export async function summarizeVerifiedCentresFromOrigin(
   origin: GeoPoint,
   maxDistanceKm?: number,
-  districtFilter?: string | null
+  districtFilter?: string | null,
+  options?: {
+    stateFilter?: string | null;
+    includeHistoricDirectory?: boolean;
+  }
 ): Promise<{
   totalVerifiedCentres: number;
-  nearestCentre: { institutionId: string; institutionName: string; distanceKm: number; locality: string; district: string } | null;
-  nextOutsideCentre: { institutionId: string; institutionName: string; distanceKm: number; locality: string; district: string } | null;
+  totalDirectoryCentres: number;
+  centresInRangeTotal: number;
+  nearestCentre: { institutionId: string; institutionName: string; distanceKm: number; locality: string; district: string; state: string } | null;
+  nextOutsideCentre: { institutionId: string; institutionName: string; distanceKm: number; locality: string; district: string; state: string } | null;
   districtBreakdown: DistrictSummaryEntry[];
+  stateBreakdown: StateSummaryEntry[];
+  historicSourceMeta?: typeof OGD_SOURCE_META;
 }> {
   const institutions = await getStore().listInstitutions();
+  const stateFilterNorm = options?.stateFilter?.trim().toLowerCase() || null;
   const normalizedFilter = districtFilter
     ? (findDistrictByName(districtFilter)?.name ?? districtFilter.trim()).toLowerCase()
     : null;
 
-  const verified = institutions
+  const partnerRows = institutions
     .filter((i) => i.verificationStatus === "verified")
     .map((inst) => ({
       institutionId: inst.id,
@@ -168,25 +321,42 @@ export async function summarizeVerifiedCentresFromOrigin(
       distanceKm: haversineKm(origin, inst.location),
       locality: inst.locality,
       district: resolveDistrictForPlace(inst.city, inst.locality),
-    }))
-    .sort((a, b) => a.distanceKm - b.distanceKm);
+      state: "Karnataka",
+      isPartner: true,
+    }));
 
-  if (verified.length === 0) {
-    return {
-      totalVerifiedCentres: 0,
-      nearestCentre: null,
-      nextOutsideCentre: null,
-      districtBreakdown: [],
-    };
-  }
+  const mappedHistoricRows = options?.includeHistoricDirectory
+    ? listOgdCentres({ requireCoordinates: true }).map((row) => ({
+        institutionId: row.id,
+        institutionName: row.name,
+        distanceKm: haversineKm(origin, { lat: row.lat!, lng: row.lng! }),
+        locality: row.city || row.district,
+        district: row.district,
+        state: row.state,
+        isPartner: false,
+      }))
+    : [];
+
+  const allMapped = [...partnerRows, ...mappedHistoricRows].sort(
+    (a, b) => a.distanceKm - b.distanceKm
+  );
+
+  // Scoped pool for district breakdown (defaults to active state, or Karnataka if all states)
+  const breakdownStateNorm = stateFilterNorm;
+  const scopedForDistricts = breakdownStateNorm
+    ? allMapped.filter((c) => c.state.toLowerCase() === breakdownStateNorm)
+    : options?.includeHistoricDirectory
+      ? allMapped.filter((c) => c.state === "Karnataka")
+      : allMapped;
 
   const byDistrict = new Map<string, DistrictSummaryEntry>();
-  for (const c of verified) {
+  for (const c of scopedForDistricts) {
     const inRange = maxDistanceKm === undefined || c.distanceKm <= maxDistanceKm;
     const existing = byDistrict.get(c.district);
     if (!existing) {
       byDistrict.set(c.district, {
         district: c.district,
+        state: c.state,
         centresInRange: inRange ? 1 : 0,
         totalVerified: 1,
         closestDistanceKm: c.distanceKm,
@@ -203,20 +373,75 @@ export async function summarizeVerifiedCentresFromOrigin(
     (a, b) => a.closestDistanceKm - b.closestDistanceKm
   );
 
-  // Next centre strictly outside the current radius (or outside the active district filter)
-  const nextOutsideCentre = verified.find((c) => {
+  const byState = new Map<string, StateSummaryEntry>();
+  if (options?.includeHistoricDirectory) {
+    for (const c of listOgdCentres()) {
+      const existing = byState.get(c.state);
+      if (!existing) {
+        byState.set(c.state, {
+          state: c.state,
+          totalListed: 1,
+          mappedInRange: 0,
+          closestDistanceKm: null,
+        });
+      } else {
+        existing.totalListed += 1;
+      }
+    }
+  }
+  for (const c of allMapped) {
+    const inRange = maxDistanceKm === undefined || c.distanceKm <= maxDistanceKm;
+    const existing = byState.get(c.state);
+    if (!existing) {
+      byState.set(c.state, {
+        state: c.state,
+        totalListed: c.isPartner ? 1 : 0,
+        mappedInRange: inRange ? 1 : 0,
+        closestDistanceKm: c.distanceKm,
+      });
+    } else {
+      if (c.isPartner) existing.totalListed += 1;
+      if (inRange) existing.mappedInRange += 1;
+      if (existing.closestDistanceKm === null || c.distanceKm < existing.closestDistanceKm) {
+        existing.closestDistanceKm = c.distanceKm;
+      }
+    }
+  }
+  const stateBreakdown = Array.from(byState.values()).sort((a, b) =>
+    a.state.localeCompare(b.state)
+  );
+
+  const centresInRangeTotal = allMapped.filter((c) => {
+    const matchesState = !stateFilterNorm || c.state.toLowerCase() === stateFilterNorm;
+    const matchesDistrict = !normalizedFilter || c.district.toLowerCase() === normalizedFilter;
+    const withinRadius = maxDistanceKm === undefined || c.distanceKm <= maxDistanceKm;
+    return matchesState && matchesDistrict && withinRadius;
+  }).length;
+
+  const nearestPool = stateFilterNorm
+    ? allMapped.filter((c) => c.state.toLowerCase() === stateFilterNorm)
+    : allMapped;
+
+  // Next centre strictly outside the current radius (or outside the active state/district filter)
+  const nextOutsideCentre = allMapped.find((c) => {
+    const matchesState = !stateFilterNorm || c.state.toLowerCase() === stateFilterNorm;
     const matchesDistrict =
       !normalizedFilter || c.district.toLowerCase() === normalizedFilter;
     const withinRadius =
       maxDistanceKm === undefined || c.distanceKm <= maxDistanceKm;
-    return !(matchesDistrict && withinRadius);
+    return !(matchesState && matchesDistrict && withinRadius);
   }) ?? null;
 
   return {
-    totalVerifiedCentres: verified.length,
-    nearestCentre: verified[0] ?? null,
+    totalVerifiedCentres: partnerRows.length,
+    totalDirectoryCentres:
+      partnerRows.length + (options?.includeHistoricDirectory ? OGD_SOURCE_META.retainedCount : 0),
+    centresInRangeTotal,
+    nearestCentre: nearestPool[0] ?? allMapped[0] ?? null,
     nextOutsideCentre,
     districtBreakdown,
+    stateBreakdown,
+    historicSourceMeta: options?.includeHistoricDirectory ? OGD_SOURCE_META : undefined,
   };
 }
 
