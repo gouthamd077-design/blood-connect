@@ -56,14 +56,25 @@ export function SiteHeader({ user }: { user: SessionUser | null }) {
           })}
         </nav>
 
-        <div className="hidden items-center gap-4 md:flex">
+        <div className="hidden items-center gap-3 md:flex">
           {user ? (
-            <Link
-              href="/dashboard"
-              className="bc-btn-primary !min-h-[44px] !px-5 !text-[14px]"
-            >
-              Open dashboard
-            </Link>
+            <>
+              <span
+                className="inline-flex max-w-[180px] items-center gap-2 rounded-full border border-[#E5E0D8] bg-[#FCFBF9] px-3 py-1.5 text-[13px] font-semibold text-[#19283E]"
+                title={`Signed in as ${user.displayName} (${user.email})`}
+              >
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FAE8EC] text-[11px] font-bold text-[#BE2142]">
+                  {user.displayName.trim().charAt(0).toUpperCase() || "U"}
+                </span>
+                <span className="truncate">{user.displayName}</span>
+              </span>
+              <Link
+                href="/dashboard"
+                className="bc-btn-primary !min-h-[44px] !px-5 !text-[14px]"
+              >
+                Open dashboard
+              </Link>
+            </>
           ) : (
             <>
               <Link

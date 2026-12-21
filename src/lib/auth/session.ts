@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { getStore } from "../db";
+import { getBackendMode } from "../env";
 import { randomId, signSessionValue, verifySessionValue } from "../security/password";
 import type { SessionUser, UserRole } from "../types";
 
@@ -14,9 +15,8 @@ export async function createServerSession(uid: string): Promise<{
   const store = getStore();
   const tokenId = randomId("sess", 16);
   const now = new Date();
-  const expiresAt = new Date(
-    now.getTime() + SESSION_TTL_SECONDS * 1000
-  ).toISOString();
+  const expiresAtMs = now.getTime() + SESSION_TTL_SECONDS * 1000;
+  const expiresAt = new Date(expiresAtMs).toISOString();
 
   await store.createSession({
     tokenId,
@@ -26,7 +26,7 @@ export async function createServerSession(uid: string): Promise<{
   });
 
   return {
-    cookieValue: signSessionValue(tokenId, uid),
+    cookieValue: signSessionValue(tokenId, uid, expiresAtMs),
     tokenId,
     expiresAt,
   };
@@ -71,8 +71,19 @@ export async function resolveSessionUserFromCookie(
 
   const store = getStore();
   const session = await store.getSession(verified.tokenId);
-  if (!session || session.revokedAt) return null;
-  if (new Date(session.expiresAt).getTime() <= Date.now()) return null;
+  if (session) {
+    if (session.revokedAt) return null;
+    if (new Date(session.expiresAt).getTime() <= Date.now()) return null;
+  } else {
+    // Production backends (Supabase/Firebase) always require a persisted session row.
+    // In demo mode on serverless hosts (e.g. Vercel), /tmp is not shared across route
+    // instances, so allow a cryptographically valid, unexpired HMAC cookie to resolve
+    // the seeded user cleanly without bouncing login -> dashboard back to /login.
+    const isDemo = getBackendMode() === "demo";
+    const hasValidExp =
+      typeof verified.exp === "number" && verified.exp > Date.now();
+    if (!isDemo || !hasValidExp) return null;
+  }
 
   const user = await store.getUserByUid(verified.uid);
   if (!user || user.suspended) return null;

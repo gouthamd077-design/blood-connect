@@ -58,6 +58,12 @@ export function WorkspaceShell({
                 {user.email}
               </p>
             </div>
+            <span
+              className="max-w-[110px] truncate text-[12px] font-semibold text-[#19283E] sm:hidden"
+              title={user.displayName}
+            >
+              {user.displayName}
+            </span>
             <button
               type="button"
               onClick={handleLogout}

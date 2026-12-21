@@ -26,10 +26,19 @@ export function randomId(prefix: string, bytes = 8): string {
   return `${prefix}_${crypto.randomBytes(bytes).toString("hex")}`;
 }
 
-export function signSessionValue(tokenId: string, uid: string): string {
-  const payload = Buffer.from(JSON.stringify({ tokenId, uid }), "utf8").toString(
-    "base64url"
-  );
+export function signSessionValue(
+  tokenId: string,
+  uid: string,
+  expiresAtMs?: number
+): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      tokenId,
+      uid,
+      exp: expiresAtMs ?? Date.now() + 7 * 24 * 60 * 60 * 1000,
+    }),
+    "utf8"
+  ).toString("base64url");
   const sig = crypto
     .createHmac("sha256", getSessionSecret())
     .update(payload)
@@ -39,7 +48,7 @@ export function signSessionValue(tokenId: string, uid: string): string {
 
 export function verifySessionValue(
   rawCookie: string | undefined
-): { tokenId: string; uid: string } | null {
+): { tokenId: string; uid: string; exp?: number } | null {
   if (!rawCookie) return null;
   const idx = rawCookie.indexOf(".");
   if (idx <= 0) return null;
@@ -55,14 +64,18 @@ export function verifySessionValue(
   try {
     const parsed = JSON.parse(
       Buffer.from(payload, "base64url").toString("utf8")
-    ) as { tokenId?: unknown; uid?: unknown };
+    ) as { tokenId?: unknown; uid?: unknown; exp?: unknown };
     if (
       typeof parsed.tokenId === "string" &&
       typeof parsed.uid === "string" &&
       parsed.tokenId.length > 0 &&
       parsed.uid.length > 0
     ) {
-      return { tokenId: parsed.tokenId, uid: parsed.uid };
+      const exp =
+        typeof parsed.exp === "number" && Number.isFinite(parsed.exp)
+          ? parsed.exp
+          : undefined;
+      return { tokenId: parsed.tokenId, uid: parsed.uid, exp };
     }
   } catch {
     return null;
