@@ -5,7 +5,7 @@ import {
   getSessionCookieOptions,
 } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
-import { BLOOD_GROUPS, MANDYA_CENTER } from "@/lib/domain/blood";
+import { BLOOD_GROUPS } from "@/lib/domain/blood";
 import { getBackendMode, getEscalationTimings } from "@/lib/env";
 import { getAdminAuth } from "@/lib/firebase/admin";
 import { hashPassword, randomId } from "@/lib/security/password";
@@ -71,6 +71,21 @@ export async function POST(request: Request) {
   if (data.role === "donor" && !data.bloodGroup) {
     return NextResponse.json(
       { error: "Select your blood group to create a donor profile." },
+      { status: 400 }
+    );
+  }
+
+  if (
+    (data.role === "donor" ||
+      data.role === "hospital" ||
+      data.role === "blood_bank") &&
+    (data.lat === undefined || data.lng === undefined)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Provide valid location coordinates (choose a Karnataka city/locality or confirm your map pin) before registering.",
+      },
       { status: 400 }
     );
   }
@@ -142,10 +157,10 @@ export async function POST(request: Request) {
       age: data.age,
       bloodGroup: data.bloodGroup!,
       city: data.city,
-      locality: data.locality || "Mandya City",
+      locality: data.locality?.trim() || data.city,
       location: {
-        lat: data.lat ?? MANDYA_CENTER.lat,
-        lng: data.lng ?? MANDYA_CENTER.lng,
+        lat: data.lat!,
+        lng: data.lng!,
       },
       locationConsent: Boolean(data.locationConsent),
       preferredContact: data.preferredContact ?? "phone",
@@ -203,11 +218,11 @@ export async function POST(request: Request) {
       registrationNumber: data.registrationNumber!,
       representativeName: data.displayName,
       address: data.address!,
-      locality: data.locality || "Mandya City",
+      locality: data.locality?.trim() || data.city,
       city: data.city,
       location: {
-        lat: data.lat ?? MANDYA_CENTER.lat,
-        lng: data.lng ?? MANDYA_CENTER.lng,
+        lat: data.lat!,
+        lng: data.lng!,
       },
       contactPhone: data.phone,
       contactEmail: data.email.toLowerCase(),

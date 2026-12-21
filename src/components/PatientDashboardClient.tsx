@@ -12,8 +12,11 @@ import {
 } from "lucide-react";
 import {
   BLOOD_GROUPS,
-  MANDYA_CENTER,
+  KARNATAKA_DISTRICTS,
+  KARNATAKA_VIEWPORT,
   MANDYA_LOCALITIES,
+  findExactPlaceByName,
+  findPlaceByName,
   formatBloodGroup,
 } from "@/lib/domain/blood";
 import type { BloodRequest, GeoPoint } from "@/lib/types";
@@ -29,6 +32,7 @@ interface HospitalOption {
   id: string;
   name: string;
   locality: string;
+  city: string;
   lat: number;
   lng: number;
 }
@@ -49,19 +53,15 @@ export function PatientDashboardClient({
   const todayStr = new Date().toISOString().slice(0, 10);
   const [requesterName, setRequesterName] = useState(defaultName);
   const [contactPhone, setContactPhone] = useState("+91 ");
-  const [hospitalInstitutionId, setHospitalInstitutionId] = useState(
-    hospitals[0]?.id ?? ""
-  );
-  const [hospitalName, setHospitalName] = useState(hospitals[0]?.name ?? "");
-  const [locality, setLocality] = useState(
-    hospitals[0]?.locality ?? "Mandya City"
-  );
-  const [pin, setPin] = useState<GeoPoint>(
-    hospitals[0]
-      ? { lat: hospitals[0].lat, lng: hospitals[0].lng }
-      : MANDYA_CENTER
-  );
-  const [bloodGroup, setBloodGroup] = useState("O+");
+  const [hospitalInstitutionId, setHospitalInstitutionId] = useState("");
+  const [hospitalName, setHospitalName] = useState("");
+  const [locality, setLocality] = useState("");
+  const [pin, setPin] = useState<GeoPoint | null>(null);
+  const [pinSource, setPinSource] = useState<"none" | "hospital" | "preset" | "manual">("none");
+  const [mapCenter, setMapCenter] = useState<GeoPoint>(KARNATAKA_VIEWPORT);
+  const [latInput, setLatInput] = useState("");
+  const [lngInput, setLngInput] = useState("");
+  const [bloodGroup, setBloodGroup] = useState("");
   const [unitsRequested, setUnitsRequested] = useState(1);
   const [neededByDate, setNeededByDate] = useState(todayStr);
   const [urgency, setUrgency] = useState<"routine" | "urgent" | "emergency">(
@@ -87,20 +87,169 @@ export function PatientDashboardClient({
     }
   }
 
+  function clearPinState() {
+    setPin(null);
+    setLatInput("");
+    setLngInput("");
+    setPinSource("none");
+  }
+
   function selectHospital(id: string) {
+    setError(null);
     setHospitalInstitutionId(id);
+    if (!id) {
+      if (pinSource === "hospital") {
+        setHospitalName("");
+        setLocality("");
+        clearPinState();
+      }
+      return;
+    }
     const match = hospitals.find((h) => h.id === id);
     if (match) {
+      const nextPin = { lat: match.lat, lng: match.lng };
       setHospitalName(match.name);
-      setLocality(match.locality);
-      setPin({ lat: match.lat, lng: match.lng });
+      setLocality(match.locality || match.city);
+      setPin(nextPin);
+      setMapCenter(nextPin);
+      setLatInput(String(match.lat));
+      setLngInput(String(match.lng));
+      setPinSource("hospital");
+    }
+  }
+
+  function handleHospitalNameChange(val: string) {
+    setHospitalName(val);
+    setError(null);
+    if (hospitalInstitutionId) {
+      const matched = hospitals.find((h) => h.id === hospitalInstitutionId);
+      if (!matched || matched.name !== val) {
+        setHospitalInstitutionId("");
+        if (pinSource === "hospital") {
+          setLocality("");
+          clearPinState();
+        }
+      }
+    }
+  }
+
+  function handlePlacePresetChange(val: string) {
+    setError(null);
+    if (!val) {
+      setLocality("");
+      if (pinSource === "preset") {
+        clearPinState();
+      }
+      return;
+    }
+    const match = findPlaceByName(val);
+    if (!match) {
+      setLocality("");
+      if (pinSource === "preset") {
+        clearPinState();
+      }
+      return;
+    }
+    const nextPin = { lat: match.lat, lng: match.lng };
+    setLocality(match.name);
+    setPin(nextPin);
+    setMapCenter(nextPin);
+    setLatInput(String(match.lat));
+    setLngInput(String(match.lng));
+    setPinSource("preset");
+  }
+
+  function handleLocalityInputChange(val: string) {
+    setLocality(val);
+    setError(null);
+    const exact = findExactPlaceByName(val);
+    if (exact) {
+      const nextPin = { lat: exact.lat, lng: exact.lng };
+      setPin(nextPin);
+      setMapCenter(nextPin);
+      setLatInput(String(exact.lat));
+      setLngInput(String(exact.lng));
+      setPinSource("preset");
+    } else if (pinSource === "preset") {
+      clearPinState();
+    }
+  }
+
+  function handleManualMapPin(nextPin: GeoPoint) {
+    setError(null);
+    setPin(nextPin);
+    setMapCenter(nextPin);
+    setLatInput(String(nextPin.lat));
+    setLngInput(String(nextPin.lng));
+    setPinSource("manual");
+  }
+
+  function handleManualCoordChange(kind: "lat" | "lng", val: string) {
+    setError(null);
+    const nextLatStr = kind === "lat" ? val : latInput;
+    const nextLngStr = kind === "lng" ? val : lngInput;
+    if (kind === "lat") setLatInput(val);
+    else setLngInput(val);
+
+    if (nextLatStr.trim() === "" || nextLngStr.trim() === "") {
+      setPin(null);
+      setPinSource("none");
+      return;
+    }
+    const lat = Number(nextLatStr);
+    const lng = Number(nextLngStr);
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180
+    ) {
+      const nextPin = { lat, lng };
+      setPin(nextPin);
+      setMapCenter(nextPin);
+      setPinSource("manual");
+    } else {
+      setPin(null);
+      setPinSource("manual");
     }
   }
 
   async function submitRequest(requestDuplicateReview = false) {
     if (submitting) return;
-    setSubmitting(true);
     setError(null);
+
+    const trimmedLocality = locality.trim();
+    if (trimmedLocality.length < 2) {
+      setError("Enter the locality, town, or district in Karnataka.");
+      return;
+    }
+
+    if (!bloodGroup) {
+      setError("Select the required blood group.");
+      return;
+    }
+
+    let resolvedPin: GeoPoint | null = pin;
+    if (!resolvedPin && latInput.trim() !== "" && lngInput.trim() !== "") {
+      const lat = Number(latInput);
+      const lng = Number(lngInput);
+      if (
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        Math.abs(lat) <= 90 &&
+        Math.abs(lng) <= 180
+      ) {
+        resolvedPin = { lat, lng };
+      }
+    }
+    if (!resolvedPin) {
+      setError(
+        "Confirm the hospital location by selecting a verified hospital, choosing a Karnataka city/locality, entering valid latitude and longitude, or clicking the map."
+      );
+      return;
+    }
+
+    setSubmitting(true);
     if (!requestDuplicateReview) setDuplicateInfo(null);
 
     try {
@@ -112,9 +261,9 @@ export function PatientDashboardClient({
           contactPhone,
           hospitalName,
           hospitalInstitutionId: hospitalInstitutionId || undefined,
-          locality,
-          lat: pin.lat,
-          lng: pin.lng,
+          locality: trimmedLocality,
+          lat: resolvedPin.lat,
+          lng: resolvedPin.lng,
           bloodGroup,
           unitsRequested: Number(unitsRequested),
           neededByDate,
@@ -255,10 +404,12 @@ export function PatientDashboardClient({
                 </label>
                 <select
                   id="req-bg"
+                  required
                   value={bloodGroup}
                   onChange={(e) => setBloodGroup(e.target.value)}
                   className="bc-input"
                 >
+                  <option value="">Select blood group</option>
                   {BLOOD_GROUPS.map((bg) => (
                     <option key={bg} value={bg}>
                       {formatBloodGroup(bg)}
@@ -308,10 +459,10 @@ export function PatientDashboardClient({
                   onChange={(e) => selectHospital(e.target.value)}
                   className="bc-input"
                 >
-                  <option value="">Enter another hospital below</option>
+                  <option value="">Enter any hospital in Karnataka below</option>
                   {hospitals.map((h) => (
                     <option key={h.id} value={h.id}>
-                      {h.name}
+                      {h.name} — {h.city}
                     </option>
                   ))}
                 </select>
@@ -344,46 +495,113 @@ export function PatientDashboardClient({
                   id="req-hosp-name"
                   required
                   value={hospitalName}
-                  onChange={(e) => setHospitalName(e.target.value)}
+                  onChange={(e) => handleHospitalNameChange(e.target.value)}
                   className="bc-input"
                   placeholder="Hospital or blood centre name"
                 />
               </div>
               <div>
-                <label htmlFor="req-locality" className="mb-1.5 block text-[14px] font-semibold">
-                  Locality
+                <label htmlFor="req-place-preset" className="mb-1.5 block text-[14px] font-semibold">
+                  Karnataka city / locality preset
                 </label>
                 <select
-                  id="req-locality"
-                  value={locality}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setLocality(val);
-                    const match = MANDYA_LOCALITIES.find((l) => l.name === val);
-                    if (match) setPin({ lat: match.lat, lng: match.lng });
-                  }}
+                  id="req-place-preset"
+                  value={
+                    [...MANDYA_LOCALITIES, ...KARNATAKA_DISTRICTS].some(
+                      (p) => p.name === locality
+                    )
+                      ? locality
+                      : ""
+                  }
+                  onChange={(e) => handlePlacePresetChange(e.target.value)}
                   className="bc-input"
                 >
-                  {MANDYA_LOCALITIES.map((l) => (
-                    <option key={l.name} value={l.name}>
-                      {l.name}
-                    </option>
-                  ))}
+                  <option value="">Choose a Karnataka district or locality</option>
+                  <optgroup label="All 31 Karnataka districts">
+                    {KARNATAKA_DISTRICTS.map((d) => (
+                      <option key={d.name} value={d.name}>
+                        {d.hq !== d.name ? `${d.name} (${d.hq})` : d.name} · {d.labelKn}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Mandya district">
+                    {MANDYA_LOCALITIES.map((l) => (
+                      <option key={l.name} value={l.name}>
+                        {l.name} ({l.labelKn})
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
             </div>
 
             <div>
-              <p className="mb-1.5 text-[14px] font-semibold text-[#19283E]">
-                Confirm hospital map pin
+              <label htmlFor="req-locality" className="mb-1.5 block text-[14px] font-semibold">
+                Locality, town, or district
+              </label>
+              <input
+                id="req-locality"
+                required
+                value={locality}
+                onChange={(e) => handleLocalityInputChange(e.target.value)}
+                className="bc-input"
+                placeholder="e.g. Bengaluru, Mysuru, Tumakuru, Mandya"
+              />
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-[14px] font-semibold text-[#19283E]">
+                Confirm hospital coordinates / map pin (required)
               </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="req-lat" className="mb-1 block text-[13px] font-semibold">
+                    Latitude
+                  </label>
+                  <input
+                    id="req-lat"
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    required
+                    value={latInput}
+                    onChange={(e) => handleManualCoordChange("lat", e.target.value)}
+                    className="bc-input"
+                    placeholder="e.g. 12.9716"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="req-lng" className="mb-1 block text-[13px] font-semibold">
+                    Longitude
+                  </label>
+                  <input
+                    id="req-lng"
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    required
+                    value={lngInput}
+                    onChange={(e) => handleManualCoordChange("lng", e.target.value)}
+                    className="bc-input"
+                    placeholder="e.g. 77.5946"
+                  />
+                </div>
+              </div>
               <MandyaMap
                 pickerMode
-                center={pin}
-                selectedPin={pin}
-                onSelectPin={setPin}
+                center={mapCenter}
+                zoom={pin ? 12 : 7}
+                selectedPin={pin ?? undefined}
+                onSelectPin={handleManualMapPin}
                 heightClass="h-[240px]"
               />
+              {!pin && (
+                <p className="text-[12px] font-medium text-[#734809]">
+                  No hospital pin confirmed yet. Choose a verified hospital,
+                  pick a Karnataka city/locality, enter coordinates, or click
+                  the map.
+                </p>
+              )}
             </div>
 
             <div>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { GeoPoint } from "@/lib/types";
-import { MANDYA_CENTER } from "@/lib/domain/blood";
+import { KARNATAKA_VIEWPORT } from "@/lib/domain/blood";
 import { MapPin, AlertTriangle } from "lucide-react";
 
 export interface MapMarkerItem {
@@ -25,10 +25,24 @@ interface MandyaMapProps {
   onSelectPin?: (pin: GeoPoint) => void;
   onSelectMarker?: (id: string) => void;
   radiusCircleKm?: number;
+  showOriginMarker?: boolean;
+  autoZoomToRadius?: boolean;
+  ariaLabel?: string;
+}
+
+export function zoomForRadiusKm(radiusKm?: number): number {
+  if (!radiusKm || radiusKm <= 0) return 12;
+  if (radiusKm <= 5) return 12;
+  if (radiusKm <= 10) return 11;
+  if (radiusKm <= 25) return 10;
+  if (radiusKm <= 60) return 9;
+  if (radiusKm <= 150) return 8;
+  if (radiusKm <= 320) return 7;
+  return 6;
 }
 
 export function MandyaMap({
-  center = MANDYA_CENTER,
+  center = KARNATAKA_VIEWPORT,
   zoom = 12,
   markers = [],
   heightClass = "h-[360px]",
@@ -37,6 +51,9 @@ export function MandyaMap({
   onSelectPin,
   onSelectMarker,
   radiusCircleKm,
+  showOriginMarker = false,
+  autoZoomToRadius = false,
+  ariaLabel,
 }: MandyaMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import("leaflet").Map | null>(null);
@@ -51,7 +68,7 @@ export function MandyaMap({
 
       const map = L.map(containerRef.current, {
         center: [center.lat, center.lng],
-        zoom,
+        zoom: autoZoomToRadius ? zoomForRadiusKm(radiusCircleKm) : zoom,
         scrollWheelZoom: false,
       });
 
@@ -110,10 +127,26 @@ export function MandyaMap({
           radius: radiusCircleKm * 1000,
           color: "#BE2142",
           fillColor: "#BE2142",
-          fillOpacity: 0.06,
+          fillOpacity: 0.05,
           weight: 1.5,
           dashArray: "6 6",
         }).addTo(group);
+      }
+
+      if (showOriginMarker) {
+        const originIcon = L.divIcon({
+          className: "bc-origin-pin",
+          html: `<div style="width:16px;height:16px;border-radius:999px;background:#19283E;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(25,40,62,0.45);"></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        });
+        L.marker([center.lat, center.lng], { icon: originIcon })
+          .addTo(group)
+          .bindPopup(
+            `<div style="font-family:inherit;font-size:13px;"><strong>Search location</strong><br/>${center.lat.toFixed(
+              4
+            )}, ${center.lng.toFixed(4)}</div>`
+          );
       }
 
       for (const m of markers) {
@@ -150,7 +183,7 @@ export function MandyaMap({
         });
         L.marker([selectedPin.lat, selectedPin.lng], { icon: pinIcon })
           .addTo(group)
-          .bindPopup("Selected hospital pin");
+          .bindPopup("Selected location pin");
       }
     }
 
@@ -177,7 +210,8 @@ export function MandyaMap({
       const map = mapRef.current;
       const group = layerGroupRef.current;
 
-      map.setView([center.lat, center.lng], map.getZoom());
+      const targetZoom = autoZoomToRadius ? zoomForRadiusKm(radiusCircleKm) : map.getZoom();
+      map.setView([center.lat, center.lng], targetZoom);
       group.clearLayers();
 
       const toneColor = (tone?: MapMarkerItem["tone"]) => {
@@ -198,10 +232,26 @@ export function MandyaMap({
           radius: radiusCircleKm * 1000,
           color: "#BE2142",
           fillColor: "#BE2142",
-          fillOpacity: 0.06,
+          fillOpacity: 0.05,
           weight: 1.5,
           dashArray: "6 6",
         }).addTo(group);
+      }
+
+      if (showOriginMarker) {
+        const originIcon = L.divIcon({
+          className: "bc-origin-pin",
+          html: `<div style="width:16px;height:16px;border-radius:999px;background:#19283E;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(25,40,62,0.45);"></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        });
+        L.marker([center.lat, center.lng], { icon: originIcon })
+          .addTo(group)
+          .bindPopup(
+            `<div style="font-family:inherit;font-size:13px;"><strong>Search location</strong><br/>${center.lat.toFixed(
+              4
+            )}, ${center.lng.toFixed(4)}</div>`
+          );
       }
 
       for (const m of markers) {
@@ -238,14 +288,23 @@ export function MandyaMap({
         });
         L.marker([selectedPin.lat, selectedPin.lng], { icon: pinIcon })
           .addTo(group)
-          .bindPopup("Selected hospital pin");
+          .bindPopup("Selected location pin");
       }
     }
     sync();
     return () => {
       active = false;
     };
-  }, [center, markers, pickerMode, selectedPin, radiusCircleKm, onSelectMarker]);
+  }, [
+    center,
+    markers,
+    pickerMode,
+    selectedPin,
+    radiusCircleKm,
+    onSelectMarker,
+    showOriginMarker,
+    autoZoomToRadius,
+  ]);
 
   return (
     <div className="space-y-2">
@@ -253,9 +312,10 @@ export function MandyaMap({
         ref={containerRef}
         className={`${heightClass} w-full overflow-hidden rounded-2xl border border-[#E5E0D8] bg-[#EFECE6]`}
         aria-label={
-          pickerMode
-            ? "Interactive OpenStreetMap to confirm hospital location pin in Mandya"
-            : "Interactive OpenStreetMap showing nearby blood banks and hospitals around Mandya"
+          ariaLabel ??
+          (pickerMode
+            ? "Interactive OpenStreetMap to confirm hospital location pin"
+            : "Interactive OpenStreetMap showing nearby blood banks and hospitals")
         }
       />
       {tileError && (

@@ -64,7 +64,7 @@ export function DonorDashboardClient({
   const [donDate, setDonDate] = useState(new Date().toISOString().slice(0, 10));
   const [donType, setDonType] = useState<DonationType>("whole_blood");
   const [donFacility, setDonFacility] = useState("");
-  const [donLocation, setDonLocation] = useState("Mandya");
+  const [donLocation, setDonLocation] = useState(initialProfile.city || "");
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -322,6 +322,8 @@ export function DonorDashboardClient({
           <Link href="/eligibility" className="font-semibold text-[#BE2142] hover:underline">
             Open education guide &amp; pre-check
           </Link>
+          . Preliminary check only — the blood centre makes the final decision
+          after in-person screening and haemoglobin testing.
         </p>
 
         {message && (
@@ -629,7 +631,7 @@ export function DonorDashboardClient({
                 value={donFacility}
                 onChange={(e) => setDonFacility(e.target.value)}
                 className="bc-input"
-                placeholder="Mandya District Blood Centre"
+                placeholder="e.g. District Hospital Blood Centre"
               />
             </div>
             <div>
@@ -642,6 +644,7 @@ export function DonorDashboardClient({
                 value={donLocation}
                 onChange={(e) => setDonLocation(e.target.value)}
                 className="bc-input"
+                placeholder="City / district, Karnataka"
               />
             </div>
             <button type="submit" disabled={busy} className="bc-btn-primary !min-h-[44px]">

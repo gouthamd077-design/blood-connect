@@ -75,6 +75,220 @@ export const MANDYA_LOCALITIES: Array<{
   { name: "Induvalu", labelKn: "ಇಂಡುವಾಳು", lat: 12.5645, lng: 76.9718 },
 ];
 
+export const SEARCH_RADIUS_OPTIONS = [5, 10, 25] as const;
+
+export const EXPANDING_RADIUS_STEPS = [5, 10, 25, 50, 100, 250, 600] as const;
+
+export function getNextExpandingRadius(currentKm: number): number | null {
+  for (const step of EXPANDING_RADIUS_STEPS) {
+    if (step > currentKm) return step;
+  }
+  return null;
+}
+
+export interface KarnatakaDistrict {
+  name: string;
+  hq: string;
+  labelKn: string;
+  lat: number;
+  lng: number;
+  aliases?: readonly string[];
+}
+
+/** All 31 official districts of Karnataka for district-wise & expanding search */
+export const KARNATAKA_DISTRICTS: KarnatakaDistrict[] = [
+  { name: "Bagalkote", hq: "Bagalkote", labelKn: "ಬಾಗಲಕೋಟೆ", lat: 16.1691, lng: 75.6615, aliases: ["Bagalkot"] },
+  { name: "Ballari", hq: "Ballari", labelKn: "ಬಳ್ಳಾರಿ", lat: 15.1394, lng: 76.9214, aliases: ["Bellary"] },
+  { name: "Belagavi", hq: "Belagavi", labelKn: "ಬೆಳಗಾವಿ", lat: 15.8497, lng: 74.4977, aliases: ["Belgaum"] },
+  { name: "Bengaluru Rural", hq: "Devanahalli", labelKn: "ಬೆಂಗಳೂರು ಗ್ರಾಮಾಂತರ", lat: 13.2466, lng: 77.7118, aliases: ["Bangalore Rural", "Doddaballapura"] },
+  { name: "Bengaluru Urban", hq: "Bengaluru", labelKn: "ಬೆಂಗಳೂರು ನಗರ", lat: 12.9716, lng: 77.5946, aliases: ["Bengaluru", "Bangalore"] },
+  { name: "Bidar", hq: "Bidar", labelKn: "ಬೀದರ್", lat: 17.9104, lng: 77.5199 },
+  { name: "Chamarajanagara", hq: "Chamarajanagara", labelKn: "ಚಾಮರಾಜನಗರ", lat: 11.9261, lng: 76.9437, aliases: ["Chamarajanagar"] },
+  { name: "Chikkaballapura", hq: "Chikkaballapura", labelKn: "ಚಿಕ್ಕಬಳ್ಳಾಪುರ", lat: 13.4355, lng: 77.7315, aliases: ["Chikkaballapur"] },
+  { name: "Chikkamagaluru", hq: "Chikkamagaluru", labelKn: "ಚಿಕ್ಕಮಗಳೂರು", lat: 13.3161, lng: 75.772, aliases: ["Chikmagalur"] },
+  { name: "Chitradurga", hq: "Chitradurga", labelKn: "ಚಿತ್ರದುರ್ಗ", lat: 14.2251, lng: 76.398 },
+  { name: "Dakshina Kannada", hq: "Mangaluru", labelKn: "ದಕ್ಷಿಣ ಕನ್ನಡ", lat: 12.9141, lng: 74.856, aliases: ["Mangaluru", "Mangalore"] },
+  { name: "Davanagere", hq: "Davanagere", labelKn: "ದಾವಣಗೆರೆ", lat: 14.4644, lng: 75.9218, aliases: ["Davangere"] },
+  { name: "Dharwad", hq: "Dharwad", labelKn: "ಧಾರವಾಡ", lat: 15.4589, lng: 75.0078, aliases: ["Hubballi", "Hubli", "Hubballi-Dharwad"] },
+  { name: "Gadag", hq: "Gadag", labelKn: "ಗದಗ", lat: 15.4315, lng: 75.6355 },
+  { name: "Hassan", hq: "Hassan", labelKn: "ಹಾಸನ", lat: 13.0033, lng: 76.1004 },
+  { name: "Haveri", hq: "Haveri", labelKn: "ಹಾವೇರಿ", lat: 14.7951, lng: 75.3991 },
+  { name: "Kalaburagi", hq: "Kalaburagi", labelKn: "ಕಲಬುರಗಿ", lat: 17.3297, lng: 76.8343, aliases: ["Gulbarga"] },
+  { name: "Kodagu", hq: "Madikeri", labelKn: "ಕೊಡಗು", lat: 12.4244, lng: 75.7382, aliases: ["Madikeri", "Coorg"] },
+  { name: "Kolar", hq: "Kolar", labelKn: "ಕೋಲಾರ", lat: 13.1367, lng: 78.1292 },
+  { name: "Koppal", hq: "Koppal", labelKn: "ಕೊಪ್ಪಳ", lat: 15.3547, lng: 76.1548 },
+  { name: "Mandya", hq: "Mandya", labelKn: "ಮಂಡ್ಯ", lat: 12.5218, lng: 76.8951 },
+  { name: "Mysuru", hq: "Mysuru", labelKn: "ಮೈಸೂರು", lat: 12.2958, lng: 76.6394, aliases: ["Mysore"] },
+  { name: "Raichur", hq: "Raichur", labelKn: "ರಾಯಚೂರು", lat: 16.212, lng: 77.3439 },
+  { name: "Ramanagara", hq: "Ramanagara", labelKn: "ರಾಮನಗರ", lat: 12.715, lng: 77.2813, aliases: ["Ramanagar"] },
+  { name: "Shivamogga", hq: "Shivamogga", labelKn: "ಶಿವಮೊಗ್ಗ", lat: 13.9299, lng: 75.5681, aliases: ["Shimoga"] },
+  { name: "Tumakuru", hq: "Tumakuru", labelKn: "ತುಮಕೂರು", lat: 13.3379, lng: 77.1173, aliases: ["Tumkur"] },
+  { name: "Udupi", hq: "Udupi", labelKn: "ಉಡುಪಿ", lat: 13.3409, lng: 74.7421 },
+  { name: "Uttara Kannada", hq: "Karwar", labelKn: "ಉತ್ತರ ಕನ್ನಡ", lat: 14.8136, lng: 74.129, aliases: ["Karwar"] },
+  { name: "Vijayanagara", hq: "Hosapete", labelKn: "ವಿಜಯನಗರ", lat: 15.2689, lng: 76.3909, aliases: ["Hosapete", "Hospet"] },
+  { name: "Vijayapura", hq: "Vijayapura", labelKn: "ವಿಜಯಪುರ", lat: 16.8302, lng: 75.71, aliases: ["Bijapur"] },
+  { name: "Yadgir", hq: "Yadgir", labelKn: "ಯಾದಗಿರಿ", lat: 16.7701, lng: 77.1376, aliases: ["Yadgiri"] },
+];
+
+export function findDistrictByName(query: string): KarnatakaDistrict | null {
+  const norm = query.trim().toLowerCase();
+  if (!norm) return null;
+  return (
+    KARNATAKA_DISTRICTS.find(
+      (d) =>
+        d.name.toLowerCase() === norm ||
+        d.hq.toLowerCase() === norm ||
+        d.labelKn === query.trim() ||
+        (d.aliases?.some((a) => a.toLowerCase() === norm) ?? false)
+    ) ?? null
+  );
+}
+
+/**
+ * Resolve an institution/place's city + optional locality to an official
+ * Karnataka district name when matched; otherwise returns the trimmed city
+ * verbatim (never silently falls back to Mandya).
+ */
+export function resolveDistrictForPlace(city: string, locality?: string): string {
+  const cityMatch = findDistrictByName(city);
+  if (cityMatch) return cityMatch.name;
+  if (locality) {
+    if (MANDYA_LOCALITIES.some((l) => l.name.toLowerCase() === locality.trim().toLowerCase())) {
+      return "Mandya";
+    }
+    const locMatch = findDistrictByName(locality);
+    if (locMatch) return locMatch.name;
+  }
+  return city.trim() || "Unspecified";
+}
+
+/** Major Karnataka cities & district headquarters for statewide search */
+export const KARNATAKA_CITIES: Array<{
+  name: string;
+  labelKn: string;
+  lat: number;
+  lng: number;
+}> = [
+  { name: "Bengaluru", labelKn: "ಬೆಂಗಳೂರು", lat: 12.9716, lng: 77.5946 },
+  { name: "Mysuru", labelKn: "ಮೈಸೂರು", lat: 12.2958, lng: 76.6394 },
+  { name: "Mangaluru", labelKn: "ಮಂಗಳೂರು", lat: 12.9141, lng: 74.856 },
+  { name: "Hubballi", labelKn: "ಹುಬ್ಬಳ್ಳಿ", lat: 15.3647, lng: 75.124 },
+  { name: "Dharwad", labelKn: "ಧಾರವಾಡ", lat: 15.4589, lng: 75.0078 },
+  { name: "Belagavi", labelKn: "ಬೆಳಗಾವಿ", lat: 15.8497, lng: 74.4977 },
+  { name: "Kalaburagi", labelKn: "ಕಲಬುರಗಿ", lat: 17.3297, lng: 76.8343 },
+  { name: "Shivamogga", labelKn: "ಶಿವಮೊಗ್ಗ", lat: 13.9299, lng: 75.5681 },
+  { name: "Tumakuru", labelKn: "ತುಮಕೂರು", lat: 13.3379, lng: 77.1173 },
+  { name: "Davanagere", labelKn: "ದಾವಣಗೆರೆ", lat: 14.4644, lng: 75.9218 },
+  { name: "Ballari", labelKn: "ಬಳ್ಳಾರಿ", lat: 15.1394, lng: 76.9214 },
+  { name: "Udupi", labelKn: "ಉಡುಪಿ", lat: 13.3409, lng: 74.7421 },
+  { name: "Hassan", labelKn: "ಹಾಸನ", lat: 13.0033, lng: 76.1004 },
+  { name: "Vijayapura", labelKn: "ವಿಜಯಪುರ", lat: 16.8302, lng: 75.71 },
+  { name: "Raichur", labelKn: "ರಾಯಚೂರು", lat: 16.212, lng: 77.3439 },
+  { name: "Bidar", labelKn: "ಬೀದರ್", lat: 17.9104, lng: 77.5199 },
+  { name: "Kolar", labelKn: "ಕೋಲಾರ", lat: 13.1367, lng: 78.1292 },
+  { name: "Chikkamagaluru", labelKn: "ಚಿಕ್ಕಮಗಳೂರು", lat: 13.3161, lng: 75.772 },
+  { name: "Madikeri", labelKn: "ಮಡಿಕೇರಿ", lat: 12.4244, lng: 75.7382 },
+  { name: "Karwar", labelKn: "ಕಾರವಾರ", lat: 14.8136, lng: 74.129 },
+  { name: "Chitradurga", labelKn: "ಚಿತ್ರದುರ್ಗ", lat: 14.2251, lng: 76.398 },
+  { name: "Ramanagara", labelKn: "ರಾಮನಗರ", lat: 12.715, lng: 77.2813 },
+  { name: "Chamarajanagara", labelKn: "ಚಾಮರಾಜನಗರ", lat: 11.9261, lng: 76.9437 },
+  { name: "Chikkaballapura", labelKn: "ಚಿಕ್ಕಬಳ್ಳಾಪುರ", lat: 13.4355, lng: 77.7315 },
+  { name: "Bagalkote", labelKn: "ಬಾಗಲಕೋಟೆ", lat: 16.1691, lng: 75.6615 },
+  { name: "Gadag", labelKn: "ಗದಗ", lat: 15.4315, lng: 75.6355 },
+  { name: "Haveri", labelKn: "ಹಾವೇರಿ", lat: 14.7951, lng: 75.3991 },
+  { name: "Koppal", labelKn: "ಕೊಪ್ಪಳ", lat: 15.3547, lng: 76.1548 },
+  { name: "Yadgir", labelKn: "ಯಾದಗಿರಿ", lat: 16.7701, lng: 77.1376 },
+];
+
+export const KARNATAKA_VIEWPORT: GeoPoint = {
+  lat: 13.5,
+  lng: 76.4,
+};
+
+export const KARNATAKA_BOUNDS = {
+  minLat: 11.4,
+  maxLat: 18.6,
+  minLng: 74.0,
+  maxLng: 78.7,
+} as const;
+
+export function isWithinKarnataka(point: GeoPoint): boolean {
+  return (
+    point.lat >= KARNATAKA_BOUNDS.minLat &&
+    point.lat <= KARNATAKA_BOUNDS.maxLat &&
+    point.lng >= KARNATAKA_BOUNDS.minLng &&
+    point.lng <= KARNATAKA_BOUNDS.maxLng
+  );
+}
+
+export function findExactPlaceByName(query: string): {
+  name: string;
+  labelKn: string;
+  lat: number;
+  lng: number;
+} | null {
+  const norm = query.trim().toLowerCase();
+  if (!norm) return null;
+  const districtMatch = findDistrictByName(query);
+  if (districtMatch) {
+    return {
+      name: districtMatch.name,
+      labelKn: districtMatch.labelKn,
+      lat: districtMatch.lat,
+      lng: districtMatch.lng,
+    };
+  }
+  const all = [...MANDYA_LOCALITIES, ...KARNATAKA_CITIES];
+  return (
+    all.find(
+      (l) => l.name.toLowerCase() === norm || l.labelKn === query.trim()
+    ) ?? null
+  );
+}
+
+export function defaultCityForPlace(placeName: string): string {
+  return MANDYA_LOCALITIES.some((l) => l.name === placeName)
+    ? "Mandya"
+    : placeName;
+}
+
+export function findPlaceByName(query: string): {
+  name: string;
+  labelKn: string;
+  lat: number;
+  lng: number;
+} | null {
+  const norm = query.trim().toLowerCase();
+  if (!norm) return null;
+  const districtMatch = findDistrictByName(query);
+  if (districtMatch) {
+    return {
+      name: districtMatch.name,
+      labelKn: districtMatch.labelKn,
+      lat: districtMatch.lat,
+      lng: districtMatch.lng,
+    };
+  }
+  const all = [...MANDYA_LOCALITIES, ...KARNATAKA_CITIES];
+  const exact = all.find(
+    (l) => l.name.toLowerCase() === norm || l.labelKn === query.trim()
+  );
+  if (exact) return exact;
+  if (norm.length < 3) return null;
+  return (
+    all.find(
+      (l) => l.name.toLowerCase().includes(norm) || l.labelKn.includes(query.trim())
+    ) ??
+    KARNATAKA_DISTRICTS.find(
+      (d) =>
+        d.name.toLowerCase().includes(norm) ||
+        d.hq.toLowerCase().includes(norm) ||
+        (d.aliases?.some((a) => a.toLowerCase().includes(norm)) ?? false)
+    ) ??
+    null
+  );
+}
+
 /** Haversine great-circle distance in kilometers */
 export function haversineKm(a: GeoPoint, b: GeoPoint): number {
   const R = 6371;

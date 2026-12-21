@@ -1,0 +1,5 @@
+legal_name,type,registration_number,district,city,locality,address,contact_phone,contact_email,hours,lat,lng,source_name,source_url
+# Header-only template — zero fake or invented centres included.
+# Copy this file to data/karnataka-centres.csv and fill with verified rows from
+# an official licensed registry (e.g. e-RaktKosh / MoHFW / KSBTC).
+# Run dry-run first: npx tsx scripts/import-karnataka-centres.ts data/karnataka-centres.csv

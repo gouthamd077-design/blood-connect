@@ -1,17 +1,23 @@
 import { NextResponse } from "next/server";
 import { getDashboardPathForRole, getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
-import { BLOOD_GROUPS, MANDYA_CENTER } from "@/lib/domain/blood";
+import { BLOOD_GROUPS } from "@/lib/domain/blood";
 import { getEscalationTimings } from "@/lib/env";
 import { randomId } from "@/lib/security/password";
 import { z } from "zod";
 import { bloodGroupSchema } from "@/lib/services/validation";
 
+const finiteCoord = (min: number, max: number) =>
+  z.number().finite().min(min).max(max).optional();
+
 const onboardingSchema = z.object({
   role: z.enum(["donor", "patient", "hospital", "blood_bank"]),
   displayName: z.string().trim().min(2).max(100),
   phone: z.string().trim().min(7).max(25),
-  city: z.string().trim().min(2).max(80).default("Mandya"),
+  city: z.string().trim().min(2, "Enter your city or district.").max(80),
+  locality: z.string().trim().max(100).optional(),
+  lat: finiteCoord(-90, 90),
+  lng: finiteCoord(-180, 180),
   consentAccepted: z.literal(true),
   bloodGroup: bloodGroupSchema.optional(),
   locationConsent: z.boolean().optional(),
@@ -41,6 +47,41 @@ export async function POST(request: Request) {
     );
   }
 
+  const d = parsed.data;
+
+  if (d.role === "donor" && !d.bloodGroup) {
+    return NextResponse.json(
+      { error: "Select your blood group to create a donor profile." },
+      { status: 400 }
+    );
+  }
+
+  if (
+    (d.role === "donor" || d.role === "hospital" || d.role === "blood_bank") &&
+    (d.lat === undefined || d.lng === undefined)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Provide valid location coordinates (choose a Karnataka city/locality, enter latitude/longitude, or confirm your map pin) before continuing.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (
+    (d.role === "hospital" || d.role === "blood_bank") &&
+    (!d.legalName || !d.registrationNumber || !d.address)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Provide the institution legal name, registration number, and address.",
+      },
+      { status: 400 }
+    );
+  }
+
   const store = getStore();
   const user = await store.getUserByUid(session.uid);
   if (!user) {
@@ -53,7 +94,6 @@ export async function POST(request: Request) {
     });
   }
 
-  const d = parsed.data;
   const now = new Date();
   const nowIso = now.toISOString();
 
@@ -81,10 +121,13 @@ export async function POST(request: Request) {
       name: d.displayName,
       email: user.email,
       phone: d.phone,
-      bloodGroup: d.bloodGroup ?? "O+",
+      bloodGroup: d.bloodGroup!,
       city: d.city,
-      locality: "Mandya City",
-      location: MANDYA_CENTER,
+      locality: d.locality?.trim() || d.city,
+      location: {
+        lat: d.lat!,
+        lng: d.lng!,
+      },
       locationConsent: Boolean(d.locationConsent),
       preferredContact: "phone",
       available: false,
@@ -105,13 +148,16 @@ export async function POST(request: Request) {
       id: instId,
       ownerUid: user.uid,
       type: d.role,
-      legalName: d.legalName ?? d.displayName,
-      registrationNumber: d.registrationNumber ?? "PENDING",
+      legalName: d.legalName!,
+      registrationNumber: d.registrationNumber!,
       representativeName: d.displayName,
-      address: d.address ?? d.city,
-      locality: "Mandya City",
+      address: d.address!,
+      locality: d.locality?.trim() || d.city,
       city: d.city,
-      location: MANDYA_CENTER,
+      location: {
+        lat: d.lat!,
+        lng: d.lng!,
+      },
       contactPhone: d.phone,
       contactEmail: user.email,
       verificationStatus: "pending_verification",

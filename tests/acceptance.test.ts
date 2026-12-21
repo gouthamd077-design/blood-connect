@@ -8,10 +8,11 @@ import {
   isDonorEligibleForRequest,
   sanitizeResponseForViewer,
 } from "../src/lib/domain/matching";
-import { MANDYA_CENTER } from "../src/lib/domain/blood";
+import { MANDYA_CENTER, findPlaceByName, isWithinKarnataka } from "../src/lib/domain/blood";
 import { evaluatePreCheck } from "../src/lib/domain/eligibility";
 import { generateCertificatePdf } from "../src/lib/services/certificate-pdf";
 import { runMatchingForRequest, runScheduledEscalationAndExpiry } from "../src/lib/services/matching-service";
+import { queryPublicStock, summarizeVerifiedCentresFromOrigin } from "../src/lib/services/stock-service";
 import { hashPassword, verifyPassword } from "../src/lib/security/password";
 
 describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
@@ -315,5 +316,70 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
       generalHealth: "not_sure",
     });
     assert.equal(review.outcome, "medical_review_required");
+  });
+
+  it("8. Find blood: Karnataka-wide coordinates, radius filtering (5/10/25+ km), closest-first order", async () => {
+    // Mysuru origin: Srirangapatna (~15 km) must rank closer than Mandya (~40 km)
+    const mysuru = findPlaceByName("Mysuru");
+    assert.ok(mysuru);
+    assert.equal(isWithinKarnataka(mysuru), true);
+
+    const mysuru10 = await queryPublicStock({
+      origin: mysuru,
+      maxDistanceKm: 10,
+      sortBy: "distance",
+    });
+    assert.equal(mysuru10.length, 0);
+
+    const mysuru25 = await queryPublicStock({
+      bloodGroup: "O+",
+      origin: mysuru,
+      maxDistanceKm: 25,
+      sortBy: "distance",
+    });
+    assert.equal(mysuru25.length, 1);
+    assert.equal(mysuru25[0]!.institutionId, "inst_srirangapatna_centre");
+
+    const mysuruAll = await queryPublicStock({
+      bloodGroup: "O+",
+      origin: mysuru,
+      maxDistanceKm: 100,
+      sortBy: "distance",
+    });
+    assert.equal(mysuruAll.length, 3);
+    assert.ok(mysuruAll[0]!.distanceKm <= mysuruAll[1]!.distanceKm);
+    assert.ok(mysuruAll[1]!.distanceKm <= mysuruAll[2]!.distanceKm);
+    assert.equal(mysuruAll[0]!.institutionId, "inst_srirangapatna_centre");
+
+    // Mandya 5 km excludes Srirangapatna (~24.6 km) while 25 km includes it
+    const mandya5 = await queryPublicStock({
+      bloodGroup: "O-",
+      origin: MANDYA_CENTER,
+      maxDistanceKm: 5,
+      sortBy: "distance",
+    });
+    assert.equal(mandya5.length, 2);
+    // Closest-first even though Mandya District Blood Centre has 0 O- units (unavailable)
+    assert.ok(mandya5[0]!.distanceKm <= mandya5[1]!.distanceKm);
+    assert.equal(mandya5[0]!.institutionId, "inst_mandya_general");
+
+    // Bengaluru 25 km returns 0 centres and nearestOutsideRadius points to Mandya (~85–95 km)
+    const bengaluru = findPlaceByName("Bengaluru");
+    assert.ok(bengaluru);
+    const blr25 = await queryPublicStock({
+      origin: bengaluru,
+      maxDistanceKm: 25,
+      sortBy: "distance",
+    });
+    assert.equal(blr25.length, 0);
+    const blrSummary = await summarizeVerifiedCentresFromOrigin(bengaluru);
+    assert.equal(blrSummary.totalVerifiedCentres, 3);
+    assert.ok(blrSummary.nearestCentre && blrSummary.nearestCentre.distanceKm > 70);
+
+    // Hubballi works as Karnataka location; outside Karnataka flag behaves correctly
+    const hubballi = findPlaceByName("Hubballi");
+    assert.ok(hubballi);
+    assert.equal(isWithinKarnataka(hubballi), true);
+    assert.equal(isWithinKarnataka({ lat: 28.6139, lng: 77.209 }), false);
   });
 });

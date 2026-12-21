@@ -53,6 +53,16 @@ export function SiteFooter() {
                   Donor awareness
                 </Link>
               </li>
+              <li>
+                <a
+                  href="https://eraktkosh.mohfw.gov.in/eraktkoshPortal/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#19283E] hover:text-[#BE2142]"
+                >
+                  e-RaktKosh (official fallback)
+                </a>
+              </li>
             </ul>
           </div>
 

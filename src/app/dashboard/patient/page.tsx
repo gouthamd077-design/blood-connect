@@ -52,6 +52,7 @@ export default async function PatientDashboardPage() {
           id: h.id,
           name: h.legalName,
           locality: h.locality,
+          city: h.city,
           lat: h.location.lat,
           lng: h.location.lng,
         }))}

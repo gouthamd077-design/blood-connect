@@ -346,6 +346,8 @@ export interface PublicStockResult {
   institutionName: string;
   type: "hospital" | "blood_bank";
   locality: string;
+  city?: string;
+  district?: string;
   address: string;
   contactPhone: string;
   hours?: string;

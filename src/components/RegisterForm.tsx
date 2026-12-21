@@ -6,12 +6,32 @@ import { useRouter } from "next/navigation";
 import { Building2, Droplet, Heart, Users, AlertCircle } from "lucide-react";
 import {
   BLOOD_GROUPS,
-  MANDYA_CENTER,
+  KARNATAKA_DISTRICTS,
   MANDYA_LOCALITIES,
+  findPlaceByName,
   formatBloodGroup,
 } from "@/lib/domain/blood";
 import type { GeoPoint } from "@/lib/types";
 import { MandyaMap } from "./MandyaMap";
+
+const KARNATAKA_VIEWPORT: GeoPoint = { lat: 13.5, lng: 76.4 };
+
+function findExactPlace(value: string) {
+  const norm = value.trim().toLowerCase();
+  if (!norm) return null;
+  const all = [...MANDYA_LOCALITIES, ...KARNATAKA_DISTRICTS];
+  return (
+    all.find(
+      (p) => p.name.toLowerCase() === norm || p.labelKn === value.trim()
+    ) ?? null
+  );
+}
+
+function defaultCityForPlace(placeName: string): string {
+  return MANDYA_LOCALITIES.some((l) => l.name === placeName)
+    ? "Mandya"
+    : placeName;
+}
 
 type RegisterRole = "donor" | "patient" | "hospital" | "blood_bank";
 
@@ -61,7 +81,8 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
-  const [locality, setLocality] = useState("Mandya City");
+  const [city, setCity] = useState("");
+  const [locality, setLocality] = useState("");
   const [bloodGroup, setBloodGroup] = useState("O+");
   const [age, setAge] = useState("");
   const [locationConsent, setLocationConsent] = useState(true);
@@ -72,7 +93,13 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [address, setAddress] = useState("");
   const [hours, setHours] = useState("24 hours");
-  const [pin, setPin] = useState<GeoPoint>(MANDYA_CENTER);
+
+  // Explicit pin / coordinate state (never silently defaulted to Mandya)
+  const [pin, setPin] = useState<GeoPoint | null>(null);
+  const [pinSource, setPinSource] = useState<"none" | "preset" | "manual">("none");
+  const [mapCenter, setMapCenter] = useState<GeoPoint>(KARNATAKA_VIEWPORT);
+  const [latInput, setLatInput] = useState("");
+  const [lngInput, setLngInput] = useState("");
   const [evidenceFile, setEvidenceFile] = useState<{
     name: string;
     mimeType: string;
@@ -107,42 +134,170 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
     reader.readAsDataURL(file);
   }
 
+  function handlePresetSelect(val: string) {
+    setError(null);
+    if (!val) {
+      setLocality("");
+      if (pinSource === "preset") {
+        setPin(null);
+        setLatInput("");
+        setLngInput("");
+        setPinSource("none");
+      }
+      return;
+    }
+    const matched = findPlaceByName(val);
+    if (!matched) {
+      setLocality("");
+      if (pinSource === "preset") {
+        setPin(null);
+        setLatInput("");
+        setLngInput("");
+        setPinSource("none");
+      }
+      return;
+    }
+    const nextPin = { lat: matched.lat, lng: matched.lng };
+    setLocality(matched.name);
+    setCity(defaultCityForPlace(matched.name));
+    setPin(nextPin);
+    setMapCenter(nextPin);
+    setLatInput(String(matched.lat));
+    setLngInput(String(matched.lng));
+    setPinSource("preset");
+  }
+
+  function handleCityInputChange(val: string) {
+    setCity(val);
+    setError(null);
+    const exact = findExactPlace(val);
+    if (exact) {
+      // Only auto-sync on an exact match so typing doesn't jump to partial cities
+      const nextPin = { lat: exact.lat, lng: exact.lng };
+      setLocality(exact.name);
+      setPin(nextPin);
+      setMapCenter(nextPin);
+      setLatInput(String(exact.lat));
+      setLngInput(String(exact.lng));
+      setPinSource("preset");
+    } else if (pinSource === "preset") {
+      // Clear stale preset locality/coordinates when city changes to an unknown/different place
+      setLocality("");
+      setPin(null);
+      setLatInput("");
+      setLngInput("");
+      setPinSource("none");
+    }
+  }
+
+  function handleManualMapPin(nextPin: GeoPoint) {
+    setError(null);
+    setPin(nextPin);
+    setMapCenter(nextPin);
+    setLatInput(String(nextPin.lat));
+    setLngInput(String(nextPin.lng));
+    setPinSource("manual");
+  }
+
+  function handleManualCoordChange(kind: "lat" | "lng", val: string) {
+    setError(null);
+    const nextLatStr = kind === "lat" ? val : latInput;
+    const nextLngStr = kind === "lng" ? val : lngInput;
+    if (kind === "lat") setLatInput(val);
+    else setLngInput(val);
+
+    if (nextLatStr.trim() === "" || nextLngStr.trim() === "") {
+      setPin(null);
+      setPinSource("none");
+      return;
+    }
+    const lat = Number(nextLatStr);
+    const lng = Number(nextLngStr);
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180
+    ) {
+      const nextPin = { lat, lng };
+      setPin(nextPin);
+      setMapCenter(nextPin);
+      setPinSource("manual");
+    } else {
+      setPin(null);
+      setPinSource("manual");
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+
+    const trimmedCity = city.trim();
+    if (trimmedCity.length < 2) {
+      setError("Enter your city or district in Karnataka.");
+      return;
+    }
+
+    const isInst = role === "hospital" || role === "blood_bank";
+    let resolvedPin: GeoPoint | null = null;
+
+    if (role === "donor" || isInst) {
+      if (pin) {
+        resolvedPin = pin;
+      } else if (latInput.trim() !== "" && lngInput.trim() !== "") {
+        const lat = Number(latInput);
+        const lng = Number(lngInput);
+        if (
+          Number.isFinite(lat) &&
+          Number.isFinite(lng) &&
+          Math.abs(lat) <= 90 &&
+          Math.abs(lng) <= 180
+        ) {
+          resolvedPin = { lat, lng };
+        }
+      }
+      if (!resolvedPin) {
+        setError(
+          isInst
+            ? "Select your Karnataka city/district or click the map to place the institution pin before submitting."
+            : "Choose a listed Karnataka city/locality or enter valid latitude and longitude coordinates for your location."
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
 
     try {
-      const locMatch = MANDYA_LOCALITIES.find((l) => l.name === locality);
-      const isInst = role === "hospital" || role === "blood_bank";
       const payload = {
         role,
         displayName,
         email,
         password,
         phone,
-        city: "Mandya",
-        locality,
+        city: trimmedCity,
+        locality: locality.trim() || trimmedCity,
         consentAccepted,
-        ...(role === "donor"
+        ...(role === "donor" && resolvedPin
           ? {
               bloodGroup,
               age: age ? Number(age) : undefined,
               locationConsent,
               preferredContact,
-              lat: locMatch?.lat ?? MANDYA_CENTER.lat,
-              lng: locMatch?.lng ?? MANDYA_CENTER.lng,
+              lat: resolvedPin.lat,
+              lng: resolvedPin.lng,
             }
           : {}),
-        ...(isInst
+        ...(isInst && resolvedPin
           ? {
               legalName,
               registrationNumber,
               address,
               hours,
-              lat: pin.lat,
-              lng: pin.lng,
+              lat: resolvedPin.lat,
+              lng: resolvedPin.lng,
               evidenceFileName: evidenceFile?.name,
               evidenceMimeType: evidenceFile?.mimeType,
               evidenceBase64: evidenceFile?.base64,
@@ -303,6 +458,23 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
         </div>
       </div>
 
+      {/* Patient / caregiver city field (required by server schema) */}
+      {role === "patient" && (
+        <div>
+          <label htmlFor="pat-city" className="mb-1.5 block text-[14px] font-semibold">
+            City or district
+          </label>
+          <input
+            id="pat-city"
+            required
+            value={city}
+            onChange={(e) => setCity(e.target.value)}
+            className="bc-input"
+            placeholder="e.g. Mandya, Mysuru, Bengaluru"
+          />
+        </div>
+      )}
+
       {/* Donor specific fields */}
       {role === "donor" && (
         <div className="space-y-4 rounded-2xl border border-[#E5E0D8] bg-[#FCFBF9] p-4 sm:p-5">
@@ -361,23 +533,91 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
             </div>
           </div>
 
-          <div>
-            <label htmlFor="reg-loc" className="mb-1.5 block text-[14px] font-semibold">
-              Locality (kept private on the server)
-            </label>
-            <select
-              id="reg-loc"
-              value={locality}
-              onChange={(e) => setLocality(e.target.value)}
-              className="bc-input"
-            >
-              {MANDYA_LOCALITIES.map((l) => (
-                <option key={l.name} value={l.name}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="reg-loc" className="mb-1.5 block text-[14px] font-semibold">
+                City or locality in Karnataka (kept private on the server)
+              </label>
+              <select
+                id="reg-loc"
+                value={locality}
+                onChange={(e) => handlePresetSelect(e.target.value)}
+                className="bc-input"
+              >
+                <option value="">Select a city or locality (or enter coordinates below)</option>
+                <optgroup label="Mandya district">
+                  {MANDYA_LOCALITIES.map((l) => (
+                    <option key={l.name} value={l.name}>
+                      {l.name} ({l.labelKn})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="All 31 Karnataka districts">
+                  {KARNATAKA_DISTRICTS.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.hq !== d.name ? `${d.name} (${d.hq})` : d.name} · {d.labelKn}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="reg-city" className="mb-1.5 block text-[14px] font-semibold">
+                District / city name
+              </label>
+              <input
+                id="reg-city"
+                required
+                value={city}
+                onChange={(e) => handleCityInputChange(e.target.value)}
+                className="bc-input"
+                placeholder="e.g. Mandya, Mysuru, Bengaluru"
+              />
+            </div>
           </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="reg-lat" className="mb-1.5 block text-[13px] font-semibold text-[#19283E]">
+                Latitude (filled automatically or enter manually)
+              </label>
+              <input
+                id="reg-lat"
+                type="number"
+                step="any"
+                min={-90}
+                max={90}
+                required
+                value={latInput}
+                onChange={(e) => handleManualCoordChange("lat", e.target.value)}
+                className="bc-input"
+                placeholder="e.g. 12.9716"
+              />
+            </div>
+            <div>
+              <label htmlFor="reg-lng" className="mb-1.5 block text-[13px] font-semibold text-[#19283E]">
+                Longitude (filled automatically or enter manually)
+              </label>
+              <input
+                id="reg-lng"
+                type="number"
+                step="any"
+                min={-180}
+                max={180}
+                required
+                value={lngInput}
+                onChange={(e) => handleManualCoordChange("lng", e.target.value)}
+                className="bc-input"
+                placeholder="e.g. 77.5946"
+              />
+            </div>
+          </div>
+          {!pin && (
+            <p className="text-[13px] text-[#734809]">
+              Location not set yet. Choose a listed Karnataka city/locality or
+              enter exact latitude and longitude coordinates.
+            </p>
+          )}
 
           <label className="flex items-start gap-2.5 text-[14px] text-[#526074]">
             <input
@@ -439,17 +679,31 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="inst-addr" className="mb-1.5 block text-[14px] font-semibold">
-                Full address
+              <label htmlFor="inst-city-pick" className="mb-1.5 block text-[14px] font-semibold">
+                Karnataka city / district (centers map)
               </label>
-              <input
-                id="inst-addr"
-                required
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
+              <select
+                id="inst-city-pick"
+                value={locality}
+                onChange={(e) => handlePresetSelect(e.target.value)}
                 className="bc-input"
-                placeholder="Street, locality, Mandya 571401"
-              />
+              >
+                <option value="">Select a city or click the map below</option>
+                <optgroup label="Mandya district">
+                  {MANDYA_LOCALITIES.map((l) => (
+                    <option key={l.name} value={l.name}>
+                      {l.name} ({l.labelKn})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="All 31 Karnataka districts">
+                  {KARNATAKA_DISTRICTS.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.hq !== d.name ? `${d.name} (${d.hq})` : d.name} · {d.labelKn}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
             </div>
             <div>
               <label htmlFor="inst-hours" className="mb-1.5 block text-[14px] font-semibold">
@@ -466,15 +720,51 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
           </div>
 
           <div>
+            <label htmlFor="inst-city-name" className="mb-1.5 block text-[14px] font-semibold">
+              District / city name
+            </label>
+            <input
+              id="inst-city-name"
+              required
+              value={city}
+              onChange={(e) => handleCityInputChange(e.target.value)}
+              className="bc-input"
+              placeholder="e.g. Mandya, Mysuru, Bengaluru"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="inst-addr" className="mb-1.5 block text-[14px] font-semibold">
+              Full address
+            </label>
+            <input
+              id="inst-addr"
+              required
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              className="bc-input"
+              placeholder="Street, locality, city, Karnataka PIN"
+            />
+          </div>
+
+          <div>
             <p className="mb-1.5 text-[14px] font-semibold text-[#19283E]">
-              Confirm map pin
+              Confirm map pin (required)
             </p>
             <MandyaMap
               pickerMode
-              selectedPin={pin}
-              onSelectPin={setPin}
+              center={mapCenter}
+              zoom={pin ? 12 : 7}
+              selectedPin={pin ?? undefined}
+              onSelectPin={handleManualMapPin}
               heightClass="h-[240px]"
             />
+            {!pin && (
+              <p className="mt-1.5 text-[13px] font-medium text-[#734809]">
+                No pin selected yet. Choose a Karnataka city above or click the
+                exact facility location on the map.
+              </p>
+            )}
           </div>
 
           <div>

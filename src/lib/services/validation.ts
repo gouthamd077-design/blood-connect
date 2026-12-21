@@ -29,7 +29,7 @@ export const registerSchema = z.object({
     .min(8, "Use at least 8 characters.")
     .max(128),
   phone: z.string().trim().min(7, "Enter a valid phone number.").max(25),
-  city: z.string().trim().min(2).max(80).default("Mandya"),
+  city: z.string().trim().min(2, "Enter your city or district.").max(80),
   locality: z.string().trim().max(100).optional(),
   consentAccepted: z.literal(true, {
     error: "Please accept the privacy and coordination consent.",
