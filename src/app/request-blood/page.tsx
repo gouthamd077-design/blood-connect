@@ -35,6 +35,12 @@ export default async function RequestBloodPage() {
               >
                 Sign In to Request Blood
               </Link>
+              <Link
+                href="/demo?step=1"
+                className="bc-btn-primary !bg-[#EA580C] !border-[#EA580C] hover:!bg-[#C2410C]"
+              >
+                Try Interactive Mandya Demo
+              </Link>
               <Link href="/find-blood" className="bc-btn-secondary">
                 Search Blood Banks Now
               </Link>

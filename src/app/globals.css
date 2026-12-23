@@ -322,6 +322,17 @@ textarea {
   animation: bcFluidWave 4.5s ease-in-out infinite;
 }
 
+@keyframes bcBagWave {
+  0%, 100% { transform: scaleX(1) translateY(0px); }
+  50% { transform: scaleX(0.96) translateY(-1.5px); }
+}
+
+.bc-bag-wave {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bcBagWave 3s ease-in-out infinite;
+}
+
 .bc-radar-pulse {
   animation: bcRadarPulse 2.4s ease-out infinite;
 }
@@ -338,6 +349,7 @@ textarea {
   .bc-ecg-draw,
   .bc-heart-reveal,
   .bc-fluid-wave,
+  .bc-bag-wave,
   .bc-radar-pulse,
   .bc-fade-in,
   .bc-intro-exit {

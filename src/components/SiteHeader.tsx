@@ -9,8 +9,9 @@ import type { SessionUser } from "@/lib/types";
 
 const NAV_LINKS = [
   { href: "/", label: "Home" },
+  { href: "/demo", label: "Mandya Demo" },
   { href: "/request-blood", label: "Request Blood" },
-  { href: "/eligibility", label: "Donate Blood" },
+  { href: "/donate", label: "Donate Blood" },
   { href: "/blood-banks", label: "Blood Banks" },
   { href: "/camps", label: "Donation Camps" },
   { href: "/my-requests", label: "My Requests" },

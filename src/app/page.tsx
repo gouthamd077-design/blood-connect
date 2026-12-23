@@ -78,7 +78,7 @@ export default async function HomePage() {
   const greeting = getGreetingByHour("en");
   const firstName = user?.displayName.split(" ")[0] ?? "";
   const donateHref =
-    user?.role === "donor" ? "/dashboard/donor" : "/eligibility";
+    user?.role === "donor" ? "/dashboard/donor" : "/donate";
 
   // Actual DB impact statistics (zero fabricated numbers!)
   const impactStats = [
@@ -254,6 +254,36 @@ export default async function HomePage() {
                 </p>
               </div>
             </Link>
+          </div>
+
+          {/* Interactive Mandya Demo Callout */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FDBA74] bg-[linear-gradient(90deg,#FFF7ED_0%,#FEF2F2_100%)] px-5 py-4">
+            <div className="space-y-0.5">
+              <span className="inline-flex rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white">
+                Demo Mode · Fictional Mandya Data
+              </span>
+              <p className="text-[15px] font-extrabold text-[#0F172A]">
+                Explore the Interactive Mandya Donor Map (5 → 10 → 25 km)
+              </p>
+              <p className="text-[13px] text-[#475569]">
+                4 fictional donors, 3 blood banks, 2 hospitals, 2 camps, simple
+                blood component cards &amp; role switcher — no login required.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                href="/demo?step=6"
+                className="bc-btn-primary !min-h-[42px] !px-4 !text-[13px]"
+              >
+                Open Interactive Map
+              </Link>
+              <Link
+                href="/demo?role=donor"
+                className="bc-btn-neutral !min-h-[42px] !px-4 !text-[13px]"
+              >
+                Try Donor View
+              </Link>
+            </div>
           </div>
         </section>
 

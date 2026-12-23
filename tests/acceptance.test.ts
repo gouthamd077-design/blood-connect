@@ -18,6 +18,13 @@ import {
   summarizeVerifiedCentresFromOrigin,
 } from "../src/lib/services/stock-service";
 import { OGD_SOURCE_META, OGD_STATES } from "../src/lib/db/ogd-directory";
+import {
+  SIMPLE_BLOOD_COMPONENTS,
+  createInitialDemoState,
+  getBloodBanksWithinRadius,
+  getDemoNowMs,
+  getDonorsWithDistances,
+} from "../src/lib/demo/mandya-demo";
 import { hashPassword, verifyPassword } from "../src/lib/security/password";
 
 describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
@@ -581,5 +588,90 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     );
     assert.equal(afterFulfilled.sharedContactPhone, undefined);
     assert.equal(afterFulfilled.sharedContactEmail, undefined);
+  });
+
+  it("13. Mandya Demo: Haversine radius filtering gives 2 / 3 / 4 donors and hospital switch recalculates", () => {
+    const now = new Date();
+    const state = createInitialDemoState(now);
+    const mandyaHosp = state.hospitals[0]!;
+    const maddurHosp = state.hospitals[1]!;
+    const demoNow = getDemoNowMs(state, now.getTime());
+
+    assert.equal(state.donors.length, 4);
+    assert.equal(state.bloodBanks.length, 3);
+    assert.equal(state.hospitals.length, 2);
+    assert.equal(state.camps.length, 2);
+
+    const r5 = getDonorsWithDistances(state.donors, mandyaHosp, 5, demoNow);
+    assert.deepEqual(
+      r5.map((d) => d.donor.name),
+      ["Rahul K", "Sneha M"]
+    );
+    assert.ok(r5[0]!.distanceKm > 1 && r5[0]!.distanceKm < 2);
+    assert.ok(r5[1]!.distanceKm > 3 && r5[1]!.distanceKm < 5);
+
+    const r10 = getDonorsWithDistances(state.donors, mandyaHosp, 10, demoNow);
+    assert.deepEqual(
+      r10.map((d) => d.donor.name),
+      ["Rahul K", "Sneha M", "Karthik R"]
+    );
+    assert.ok(r10[2]!.distanceKm > 5 && r10[2]!.distanceKm <= 10);
+
+    const r25 = getDonorsWithDistances(state.donors, mandyaHosp, 25, demoNow);
+    assert.deepEqual(
+      r25.map((d) => d.donor.name),
+      ["Rahul K", "Sneha M", "Karthik R", "Ananya S"]
+    );
+    assert.ok(r25[3]!.distanceKm > 10 && r25[3]!.distanceKm <= 25);
+
+    // Reducing back to 5 km immediately removes Karthik R & Ananya S
+    const backTo5 = getDonorsWithDistances(state.donors, mandyaHosp, 5, demoNow);
+    assert.equal(backTo5.length, 2);
+
+    // Switching center hospital to Maddur makes Ananya S closest
+    const fromMaddur = getDonorsWithDistances(state.donors, maddurHosp, 25, demoNow);
+    assert.equal(fromMaddur[0]!.donor.name, "Ananya S");
+
+    // Blood banks filter dynamically too
+    assert.equal(getBloodBanksWithinRadius(state.bloodBanks, mandyaHosp, 5).length, 2);
+    assert.equal(getBloodBanksWithinRadius(state.bloodBanks, mandyaHosp, 25).length, 3);
+  });
+
+  it("14. Mandya Demo: +7 days hides unconfirmed donors, reconfirm restores; 6 simple components exist", () => {
+    const now = new Date();
+    const state = createInitialDemoState(now);
+    const mandyaHosp = state.hospitals[0]!;
+
+    // Advance demo clock by 7 days -> all donors confirmed 1–3 days ago are now > 7 days old!
+    state.clockOffsetDays = 7;
+    const after7Ms = getDemoNowMs(state, now.getTime());
+    const after7 = getDonorsWithDistances(state.donors, mandyaHosp, 25, after7Ms);
+    assert.equal(after7.length, 0);
+
+    // Reconfirm Rahul K -> Rahul K reappears immediately
+    state.donors = state.donors.map((d) =>
+      d.id === "demo_donor_rahul"
+        ? { ...d, confirmedAt: new Date(after7Ms).toISOString(), availability: "available" }
+        : d
+    );
+    const afterConfirm = getDonorsWithDistances(state.donors, mandyaHosp, 25, after7Ms);
+    assert.deepEqual(
+      afterConfirm.map((d) => d.donor.name),
+      ["Rahul K"]
+    );
+
+    // Verify all 6 simple component cards exist with full names
+    assert.equal(SIMPLE_BLOOD_COMPONENTS.length, 6);
+    assert.deepEqual(
+      SIMPLE_BLOOD_COMPONENTS.map((c) => c.title),
+      [
+        "Whole Blood",
+        "Packed Red Blood Cells",
+        "Fresh Frozen Plasma",
+        "Platelets",
+        "Cryoprecipitate",
+        "I Don't Know",
+      ]
+    );
   });
 });
