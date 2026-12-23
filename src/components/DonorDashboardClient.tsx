@@ -102,15 +102,45 @@ export function DonorDashboardClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
-      if (!res.ok) throw new Error("Could not update availability.");
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Could not update availability.");
       setMessage(
         action === "confirm_availability"
-          ? "Availability confirmed for the next 24 hours."
+          ? "Availability confirmed. Remember: final medical screening happens at the blood centre."
           : "Availability paused. You will not receive new invitations."
       );
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function weeklyConfirm(
+    action: "available" | "unavailable" | "recently_donated"
+  ) {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/donor/weekly-confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Could not save weekly confirmation.");
+      setMessage(
+        action === "available"
+          ? "Weekly availability confirmed for 7 days."
+          : action === "recently_donated"
+            ? "Thank you for donating! Your profile is paused for the required recovery interval."
+            : "Marked currently unavailable."
+      );
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Weekly confirmation failed.");
     } finally {
       setBusy(false);
     }
@@ -267,12 +297,17 @@ export function DonorDashboardClient({
           <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || profile.screeningStatus !== "basic_criteria_satisfied"}
               onClick={() => updateAvailability("confirm_availability")}
               className="bc-btn-primary !min-h-[44px]"
+              title={
+                profile.screeningStatus !== "basic_criteria_satisfied"
+                  ? "Pass the preliminary eligibility criteria check first"
+                  : undefined
+              }
             >
               <PlayCircle className="h-4 w-4" aria-hidden="true" />
-              Confirm available (24h)
+              Available to Donate
             </button>
             <button
               type="button"
@@ -281,8 +316,87 @@ export function DonorDashboardClient({
               className="bc-btn-neutral !min-h-[44px]"
             >
               <PauseCircle className="h-4 w-4" aria-hidden="true" />
-              Pause
+              Currently Unavailable
             </button>
+          </div>
+        </div>
+
+        {/* Strict Eligibility Criteria Gate */}
+        {profile.screeningStatus !== "basic_criteria_satisfied" && (
+          <div
+            role="alert"
+            className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-4"
+          >
+            <div className="flex items-start gap-2.5 max-w-2xl">
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" aria-hidden="true" />
+              <div className="text-[14px] text-[#7F1D1D]">
+                <p className="font-bold">
+                  Step required: Pass eligibility criteria before applying to donate
+                </p>
+                <p className="mt-0.5 text-[13px]">
+                  Your profile is currently{" "}
+                  <strong>
+                    {profile.screeningStatus.replace(/_/g, " ")}
+                  </strong>
+                  . Complete the preliminary English/Kannada criteria check first.
+                  Availability stays locked until you pass basic criteria (final
+                  screening always happens at the blood centre).
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/eligibility"
+              className="bc-btn-primary !min-h-[42px] !px-4 !text-[13px]"
+            >
+              Complete Eligibility Check →
+            </Link>
+          </div>
+        )}
+
+        {/* Weekly Donor Availability Confirmation (Module 9) */}
+        <div className="mt-5 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[14px] font-bold text-[#0F172A]">
+                Weekly availability check-in
+              </p>
+              <p className="text-[12px] text-[#64748B]">
+                Hi! Are you currently available to donate blood if someone nearby
+                needs your help? Availability does not replace medical screening.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy || profile.screeningStatus !== "basic_criteria_satisfied"}
+                onClick={() => weeklyConfirm("available")}
+                className="bc-btn-primary !bg-[#16A34A] !border-[#16A34A] !min-h-[38px] !px-3.5 !text-[12px]"
+              >
+                Yes, I am available
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => weeklyConfirm("unavailable")}
+                className="bc-btn-neutral !min-h-[38px] !px-3.5 !text-[12px]"
+              >
+                Currently unavailable
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => weeklyConfirm("recently_donated")}
+                className="bc-btn-neutral !min-h-[38px] !px-3.5 !text-[12px]"
+              >
+                I recently donated
+              </button>
+              <Link
+                href="/profile"
+                className="bc-btn-neutral !min-h-[38px] !px-3.5 !text-[12px]"
+              >
+                Update location
+              </Link>
+            </div>
           </div>
         </div>
 

@@ -483,4 +483,56 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     assert.equal(esc.shouldEscalate, true);
     assert.equal(esc.nextRadiusKm, 10);
   });
+
+  it("11. Strict donor eligibility gate: unscreened & review-required donors cannot be matched", async () => {
+    const now = new Date();
+    const ananya = (await store.getDonorProfile("usr_donor_ananya"))!;
+    const req = {
+      id: "BC-REQ-TEST-ELIG-GATE",
+      requesterUid: "usr_patient_asha",
+      requesterName: "Asha Kumari",
+      contactPhone: "+91 90000 10001",
+      hospitalName: "Mandya Test Hospital",
+      locality: "Mandya City",
+      location: MANDYA_CENTER,
+      bloodGroup: "O+" as const,
+      bloodComponent: "prbc" as const,
+      unitsRequested: 1,
+      neededByDate: now.toISOString().slice(0, 10),
+      urgency: "urgent" as const,
+      status: "matching" as const,
+      currentRadiusKm: 10,
+      escalationStage: 2 as 1 | 2 | 3,
+      matchingStartedAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 3600_000).toISOString(),
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+
+    // Unscreened donor MUST be blocked
+    const unscreened = isDonorEligibleForRequest(
+      { ...ananya, screeningStatus: "not_completed" },
+      req,
+      now
+    );
+    assert.equal(unscreened.eligible, false);
+    assert.equal(unscreened.reason, "eligibility_criteria_not_passed");
+
+    // Medical review required donor MUST be blocked
+    const review = isDonorEligibleForRequest(
+      { ...ananya, screeningStatus: "medical_review_required" },
+      req,
+      now
+    );
+    assert.equal(review.eligible, false);
+    assert.equal(review.reason, "eligibility_criteria_not_passed");
+
+    // Donor who passed basic criteria IS eligible for preliminary matching
+    const passed = isDonorEligibleForRequest(
+      { ...ananya, screeningStatus: "basic_criteria_satisfied" },
+      req,
+      now
+    );
+    assert.equal(passed.eligible, true);
+  });
 });

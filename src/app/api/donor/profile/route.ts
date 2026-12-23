@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import { getEscalationTimings } from "@/lib/env";
+import { isIntervalEligible } from "@/lib/domain/matching";
 import { z } from "zod";
 import { bloodGroupSchema } from "@/lib/services/validation";
 
@@ -104,6 +105,26 @@ export async function PATCH(request: Request) {
   const { availabilityTtlHours } = getEscalationTimings();
 
   if (d.action === "confirm_availability") {
+    // STRICT CRITERIA GATE: donor must pass preliminary eligibility check before applying to donate
+    if (profile.screeningStatus !== "basic_criteria_satisfied") {
+      return NextResponse.json(
+        {
+          error:
+            "Please complete and pass the preliminary eligibility criteria check before applying to donate or marking yourself available.",
+          requiresEligibility: true,
+        },
+        { status: 403 }
+      );
+    }
+    if (!isIntervalEligible(profile, now)) {
+      return NextResponse.json(
+        {
+          error:
+            "Your post-donation deferral period has not elapsed yet. Wait until the required interval passes before donating again.",
+        },
+        { status: 403 }
+      );
+    }
     profile.available = true;
     profile.pausedByDonor = false;
     profile.availabilityConfirmedAt = now.toISOString();

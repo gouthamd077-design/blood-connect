@@ -55,8 +55,15 @@ export function isDonorEligibleForRequest(
   if (!isComponentCompatible(donor.bloodGroup, request.bloodGroup, component)) {
     return { eligible: false, distanceKm, reason: "incompatible_blood_group" };
   }
-  if (donor.screeningStatus === "possible_temporary_deferral") {
-    return { eligible: false, distanceKm, reason: "temporary_deferral" };
+  if (donor.screeningStatus !== "basic_criteria_satisfied") {
+    return {
+      eligible: false,
+      distanceKm,
+      reason:
+        donor.screeningStatus === "possible_temporary_deferral"
+          ? "temporary_deferral"
+          : "eligibility_criteria_not_passed",
+    };
   }
   if (!isIntervalEligible(donor, now)) {
     return { eligible: false, distanceKm, reason: "interval_not_elapsed" };

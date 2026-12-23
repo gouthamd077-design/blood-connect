@@ -524,14 +524,22 @@ export function EligibilityClient() {
           )}
 
           <div className="mt-7 flex flex-wrap gap-3 border-t border-[#F0EDE8] pt-5">
-            {result.outcome === "basic_criteria_satisfied" && (
-              <Link href="/register?role=donor" className="bc-btn-primary">
-                Register as a donor
-              </Link>
+            {result.outcome === "basic_criteria_satisfied" ? (
+              <>
+                <Link href="/register?role=donor" className="bc-btn-primary">
+                  Apply to donate / Register as donor
+                </Link>
+                <Link href="/dashboard/donor" className="bc-btn-secondary">
+                  Open donor workspace
+                </Link>
+              </>
+            ) : (
+              <p className="w-full rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-[13px] font-medium text-[#92400E]">
+                Applying to donate stays locked until preliminary criteria are
+                satisfied (or cleared in person by a licensed blood centre
+                medical officer).
+              </p>
             )}
-            <Link href="/dashboard/donor" className="bc-btn-secondary">
-              Go to donor workspace
-            </Link>
             <button
               type="button"
               onClick={() => {

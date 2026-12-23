@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import { randomId } from "@/lib/security/password";
+import { isIntervalEligible } from "@/lib/domain/matching";
 import { z } from "zod";
 
 const respondSchema = z.object({
@@ -58,6 +59,29 @@ export async function POST(
   const donor = await store.getDonorProfile(user.uid);
   if (!donor) {
     return NextResponse.json({ error: "Donor profile missing." }, { status: 404 });
+  }
+
+  if (parsed.data.decision === "accepted") {
+    // STRICT CRITERIA GATE: donor must pass preliminary eligibility check before accepting a donation request
+    if (donor.screeningStatus !== "basic_criteria_satisfied") {
+      return NextResponse.json(
+        {
+          error:
+            "You must complete and pass the preliminary eligibility criteria check at /eligibility before accepting a blood donation request.",
+          requiresEligibility: true,
+        },
+        { status: 403 }
+      );
+    }
+    if (!isIntervalEligible(donor, new Date())) {
+      return NextResponse.json(
+        {
+          error:
+            "Your post-donation deferral interval has not elapsed yet. You cannot accept a donation request until eligible.",
+        },
+        { status: 403 }
+      );
+    }
   }
 
   if (parsed.data.decision === "accepted" && !parsed.data.consentToShareContact) {

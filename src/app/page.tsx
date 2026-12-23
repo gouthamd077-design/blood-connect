@@ -1,14 +1,13 @@
 import Link from "next/link";
 import {
-  Activity,
+  AlertTriangle,
   ArrowRight,
+  Bell,
   Building2,
   Calendar,
-  CheckCircle2,
-  Clock,
+  Droplet,
   ExternalLink,
-  HeartHandshake,
-  Lock,
+  Heart,
   MapPin,
   Radar,
   ShieldCheck,
@@ -16,674 +15,443 @@ import {
 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
-import { OGD_SOURCE_META, listOgdCentres } from "@/lib/db/ogd-directory";
-import {
-  BLOOD_GROUPS,
-  formatBloodGroup,
-  getBloodComponentLabel,
-} from "@/lib/domain/blood";
-import { getBackendMode } from "@/lib/env";
+import { OGD_SOURCE_META } from "@/lib/db/ogd-directory";
+import { formatBloodGroup, getBloodComponentLabel } from "@/lib/domain/blood";
+import { getGreetingByHour } from "@/lib/i18n/translations";
 import { listUpcomingCamps } from "@/lib/services/camps-service";
-import { queryPublicStock } from "@/lib/services/stock-service";
-import { formatDateOnly, formatRelativeTime } from "@/lib/format";
+import { formatDateOnly } from "@/lib/format";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { IntroAnimation } from "@/components/IntroAnimation";
 import { HeroMapIllustration } from "@/components/HeroMapIllustration";
 import { RadiusExpansionDemo } from "@/components/RadiusExpansionDemo";
-import { BloodComponentsSection } from "@/components/BloodComponentsSection";
 import { ImpactCounters } from "@/components/ImpactCounters";
-import { FaqAccordion } from "@/components/FaqAccordion";
 import { StatusBadge, requestStatusToBadge } from "@/components/StatusBadge";
 
 export const dynamic = "force-dynamic";
 
-const HOW_IT_WORKS_STEPS = [
-  {
-    step: "STEP 1",
-    title: "Raise a Blood Request",
-    body: "Patients or family members submit blood group, blood component, units, hospital, urgency, and optional supporting document.",
-    Icon: Activity,
-  },
-  {
-    step: "STEP 2",
-    title: "Hospital Verification",
-    body: "The selected hospital verifies request authenticity, blood group, component, and urgency. Unverified requests never alert donors.",
-    Icon: ShieldCheck,
-  },
-  {
-    step: "STEP 3",
-    title: "Find Nearby Donors",
-    body: "BloodConnect searches compatible, available registered donors within a 5 km radius of the hospital using component-aware rules.",
-    Icon: MapPin,
-  },
-  {
-    step: "STEP 4",
-    title: "Automatic Radius Expansion",
-    body: "If responses are insufficient, search automatically expands 5 km → 10 km → 25 km while showing nearby blood banks as alternatives.",
-    Icon: Radar,
-  },
-  {
-    step: "STEP 5",
-    title: "Connect and Save Lives",
-    body: "Accepting donors coordinate privately with the verified hospital. Only the hospital confirms donation completion.",
-    Icon: HeartHandshake,
-  },
-];
-
 export default async function HomePage() {
   const store = getStore();
-  const [user, stockResults, allRequests, donors, camps, institutions] =
+  const [user, allRequests, donors, camps, institutions, donations] =
     await Promise.all([
       getSessionUser(),
-      queryPublicStock({}),
       store.listBloodRequests(),
       store.listDonorProfiles(),
       listUpcomingCamps(),
       store.listInstitutions(),
+      store.listDonationRecords(),
     ]);
 
-  const isDemoMode = getBackendMode() === "demo";
-
-  // Actual DB stock summary per blood group
-  const verifiedInstitutions = institutions.filter(
-    (i) => i.verificationStatus === "verified"
+  const verifiedHospitals = institutions.filter(
+    (i) => i.verificationStatus === "verified" && i.type === "hospital"
   );
-  const groupSummary = BLOOD_GROUPS.map((bg) => {
-    const rows = stockResults.filter((r) => r.bloodGroup === bg);
-    const freshRows = rows.filter((r) => r.freshnessState === "available");
-    const totalAvailable = freshRows.reduce(
-      (sum, r) => sum + (r.availableUnits ?? 0),
-      0
-    );
-    const latestTimestamp = rows
-      .map((r) => r.lastUpdatedAt)
-      .filter((t): t is string => Boolean(t))
-      .sort()
-      .reverse()[0];
-    const hasOutdatedOnly =
-      freshRows.length === 0 && rows.some((r) => r.freshnessState === "outdated");
-    const state: "available" | "unavailable" | "outdated" | "unreported" =
-      freshRows.length > 0
-        ? "available"
-        : hasOutdatedOnly
-          ? "outdated"
-          : rows.some((r) => r.freshnessState === "unavailable")
-            ? "unavailable"
-            : "unreported";
+  const verifiedBloodBanks = institutions.filter(
+    (i) => i.verificationStatus === "verified" && i.type === "blood_bank"
+  );
+  const completedDonations = donations.filter((d) => d.status === "verified").length;
+  const fulfilledRequests = allRequests.filter((r) => r.status === "fulfilled").length;
 
-    return {
-      bloodGroup: bg,
-      totalAvailable,
-      latestTimestamp: latestTimestamp ?? null,
-      state,
-    };
-  });
+  // My active requests (prioritising critical/emergency first, hidden when empty)
+  const myActiveRequests = user
+    ? allRequests
+        .filter(
+          (r) =>
+            r.requesterUid === user.uid &&
+            r.status !== "fulfilled" &&
+            r.status !== "cancelled" &&
+            r.status !== "rejected" &&
+            r.status !== "expired"
+        )
+        .sort((a, b) => {
+          const rank = (u: string) =>
+            u === "critical" || u === "emergency" ? 0 : u === "urgent" ? 1 : 2;
+          return rank(a.urgency) - rank(b.urgency);
+        })
+        .slice(0, 3)
+    : [];
 
-  // Only verified active requests (privacy-safe: NO patient name, phone, or docs publicly!)
-  const verifiedActiveRequests = allRequests
+  // Nearby hospital-verified emergency requests (privacy-safe: NO patient name, phone, or docs)
+  const verifiedEmergencyRequests = allRequests
     .filter((r) => r.status === "matching" || r.status === "in_progress")
-    .slice(0, 6);
+    .slice(0, 4);
 
-  // Sample real blood banks preview for radius demo alternative strip & section 8
-  const featuredBanks = [
-    ...verifiedInstitutions.map((i) => ({
-      id: i.id,
-      name: i.legalName,
-      district: i.city,
-      state: "Karnataka",
-      phone: i.contactPhone,
-      source: isDemoMode ? "Demo partner" : "Verified partner",
-      freshUpdatedAt:
-        stockResults.find((s) => s.institutionId === i.id && s.lastUpdatedAt)
-          ?.lastUpdatedAt ?? null,
-    })),
-    ...listOgdCentres({ state: "Karnataka", requireCoordinates: true })
-      .slice(0, 3)
-      .map((c) => ({
-        id: c.id,
-        name: c.name,
-        district: c.district,
-        state: c.state,
-        phone: c.phone || c.helpline || "Not listed in source",
-        source: "Historic dir. · Sep 2015",
-        freshUpdatedAt: null,
-      })),
-  ].slice(0, 6);
+  const greeting = getGreetingByHour("en");
+  const firstName = user?.displayName.split(" ")[0] ?? "";
+  const donateHref =
+    user?.role === "donor" ? "/dashboard/donor" : "/eligibility";
 
-  // Impact statistics strictly from actual database / dataset counts (zero fabricated stats)
+  // Actual DB impact statistics (zero fabricated numbers!)
   const impactStats = [
     {
-      label: "Total Directory Listings",
-      value: verifiedInstitutions.length + OGD_SOURCE_META.retainedCount,
-      sublabel: `${verifiedInstitutions.length} pilot + ${OGD_SOURCE_META.retainedCount.toLocaleString("en-IN")} Sep 2015 directory`,
-    },
-    {
-      label: "States & UTs Covered",
-      value: OGD_SOURCE_META.statesCount,
-      sublabel: "Across India (30/31 KA districts)",
-    },
-    {
-      label: "Registered Voluntary Donors",
+      label: "Registered Donors",
       value: donors.length,
-      sublabel: "Current database count",
+      sublabel: "Actual database count",
     },
     {
-      label: "Verified Active Requests",
-      value: verifiedActiveRequests.length,
-      sublabel: "Hospital-verified matching requests",
+      label: "Verified Hospitals",
+      value: verifiedHospitals.length,
+      sublabel: "Approved in BloodConnect",
+    },
+    {
+      label: "Blood Banks Listed",
+      value: verifiedBloodBanks.length + OGD_SOURCE_META.retainedCount,
+      sublabel: `${OGD_SOURCE_META.statesCount} States & UTs directory`,
+    },
+    {
+      label: "Completed Donations & Fulfilled",
+      value: completedDonations + fulfilledRequests,
+      sublabel: `${completedDonations} verified · ${fulfilledRequests} fulfilled`,
     },
   ];
 
-  const requestHref = user
-    ? "/dashboard/patient"
-    : "/login?role=patient&next=/dashboard/patient";
-
   return (
     <>
-      {/* 1. Cinematic Opening Animation (once per session, skip button, reduced-motion safe) */}
+      {/* MODULE 1: Cinematic Opening Animation (session-once, skip, reduced-motion safe) */}
       <IntroAnimation />
 
-      {/* 2. Navigation Bar */}
+      {/* Header Navigation */}
       <SiteHeader user={user} />
 
-      <main id="main-content" className="flex-1">
-        {/* 3. Hero Section — What is BloodConnect? */}
-        <section className="relative overflow-hidden border-b border-[#E5E7EB] bg-[linear-gradient(180deg,#FFFFFF_0%,#FFF1F2_100%)]">
-          <div className="bc-container py-10 md:py-16">
-            <div className="grid items-center gap-10 lg:grid-cols-[1.02fr_1fr] lg:gap-12">
-              <div className="max-w-[560px]">
-                <span className="inline-flex items-center gap-2 rounded-full border border-[#FECDD3] bg-white px-3.5 py-1.5 text-[12px] font-bold text-[#8B0015] shadow-sm">
-                  <span className="inline-block h-2 w-2 rounded-full bg-[#C8102E] animate-pulse" />
-                  Hospital-Verified · Automatic Expanding-Radius Search
-                </span>
+      <main id="main-content" className="flex-1 bg-[#F8FAFC]">
+        {/* SECTION 1 — Personalised Dashboard Top Bar */}
+        <section className="border-b border-[#E2E8F0] bg-white">
+          <div className="bc-container flex flex-wrap items-center justify-between gap-3 py-4">
+            <div>
+              <h1 className="text-[20px] font-extrabold tracking-[-0.02em] text-[#0F172A] sm:text-[24px]">
+                {user ? `${greeting}, ${firstName}!` : "Welcome to BloodConnect"}
+              </h1>
+              <p className="text-[13px] text-[#64748B]">
+                Every drop can make a difference.
+              </p>
+            </div>
 
-                <h1 className="mt-5 text-[38px] font-extrabold leading-[1.1] tracking-[-0.03em] text-[#172033] md:text-[54px]">
-                  Find Blood Faster.
-                  <br />
-                  <span className="text-[#C8102E]">Save Lives Together.</span>
-                </h1>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/find-blood"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-[12px] font-semibold text-[#0F172A] hover:border-[#DC2626]"
+              >
+                <MapPin className="h-3.5 w-3.5 text-[#DC2626]" aria-hidden="true" />
+                Select location
+              </Link>
+              <Link
+                href="/notifications"
+                aria-label="Notifications"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#DC2626]"
+              >
+                <Bell className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/profile"
+                aria-label="User profile"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#FEF2F2] text-[13px] font-extrabold text-[#DC2626]"
+              >
+                {firstName ? firstName.charAt(0).toUpperCase() : "G"}
+              </Link>
+            </div>
+          </div>
+        </section>
 
-                <p className="mt-5 text-[16px] leading-[1.6] text-[#475569] md:text-[18px]">
-                  BloodConnect connects patients with nearby blood donors,
-                  hospitals and blood banks through{" "}
-                  <strong className="text-[#172033]">
-                    hospital-verified requests
-                  </strong>{" "}
-                  and an intelligent{" "}
-                  <strong className="text-[#172033]">
-                    expanding-radius search system
-                  </strong>{" "}
-                  (5 km → 10 km → 25 km).
-                </p>
-
-                <div className="mt-7 flex flex-wrap items-center gap-3">
-                  <Link href={requestHref} className="bc-btn-primary sm:min-w-[168px]">
-                    Request Blood
-                  </Link>
-                  <Link
-                    href="/register?role=donor"
-                    className="bc-btn-secondary sm:min-w-[172px]"
-                  >
-                    Become a Donor
-                  </Link>
-                  <Link
-                    href="/blood-banks"
-                    className="bc-btn-neutral"
-                  >
-                    Explore Blood Banks
-                  </Link>
-                </div>
-
-                {/* Subtle ECG divider motif */}
-                <div className="mt-7 flex items-center gap-3 text-[13px] font-semibold text-[#8B0015]">
-                  <svg
-                    viewBox="0 0 110 24"
-                    className="h-5 w-20 shrink-0"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M0 12 H30 L38 12 L44 3 L52 21 L59 6 L65 14 L70 12 H110"
-                      fill="none"
-                      stroke="#C8102E"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                  <span>One Drop. One Connection. One Life Saved.</span>
-                </div>
-              </div>
-
-              {/* Right-side interactive animated map demonstration */}
+        {/* SECTION 2 — Short Platform Introduction */}
+        <section className="bc-container pt-6 pb-4">
+          <div className="grid items-center gap-6 overflow-hidden rounded-3xl border border-[#FECACA] bg-[linear-gradient(135deg,#FFFFFF_0%,#FEF2F2_100%)] p-5 sm:p-7 lg:grid-cols-[1.08fr_0.92fr]">
+            <div className="space-y-3">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#B91C1C] shadow-sm">
+                <Radar className="h-3.5 w-3.5 text-[#DC2626]" aria-hidden="true" />
+                Hybrid Stock + Expanding Radius (5 → 10 → 25 km)
+              </span>
+              <h2 className="text-[28px] font-extrabold leading-[1.15] tracking-[-0.025em] text-[#0F172A] sm:text-[38px]">
+                Find Blood. Connect Donors.{" "}
+                <span className="text-[#DC2626]">Save Lives.</span>
+              </h2>
+              <p className="max-w-xl text-[15px] leading-relaxed text-[#475569]">
+                Search nearby blood banks, connect with available donors and
+                track hospital-verified blood requests from one platform.
+              </p>
+            </div>
+            <div className="hidden lg:block">
               <HeroMapIllustration />
             </div>
           </div>
         </section>
 
-        {/* 4. How BloodConnect Works (5 connected animated steps) */}
+        {/* SECTION 3 — Primary Services (2x2 mobile grid, 4x1 desktop) */}
         <section
-          id="how-it-works"
-          className="bc-container py-12 md:py-16"
-          aria-labelledby="how-heading"
+          className="bc-container py-5"
+          aria-labelledby="primary-services-heading"
         >
-          <div className="mx-auto max-w-2xl text-center">
-            <span className="inline-flex rounded-full bg-[#FFF1F2] px-3 py-1 text-[12px] font-bold uppercase tracking-wide text-[#C8102E]">
-              How BloodConnect Works
-            </span>
-            <h2
-              id="how-heading"
-              className="mt-3 text-[28px] font-extrabold tracking-[-0.02em] text-[#172033] md:text-[36px]"
+          <h2 id="primary-services-heading" className="sr-only">
+            Primary Services
+          </h2>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            {/* CARD 1 — REQUEST BLOOD (Most prominent) */}
+            <Link
+              href="/request-blood"
+              className="group relative flex flex-col justify-between overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#B91C1C_0%,#DC2626_100%)] p-4 text-white shadow-lg transition-transform hover:-translate-y-0.5 sm:p-6"
             >
-              From request to hospital-confirmed completion in 5 steps
-            </h2>
-          </div>
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20">
+                <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="mt-4">
+                <p className="text-[15px] font-extrabold uppercase tracking-wide sm:text-[17px]">
+                  Request Blood
+                </p>
+                <p className="mt-1 text-[12px] text-white/90 sm:text-[13px]">
+                  Find blood banks and nearby available donors.
+                </p>
+              </div>
+            </Link>
 
-          <div className="relative mt-10 grid gap-5 md:grid-cols-5">
-            {/* Connecting horizontal line on desktop */}
-            <div
-              className="pointer-events-none absolute left-[10%] right-[10%] top-11 hidden h-0.5 bg-gradient-to-r from-[#FECDD3] via-[#C8102E]/40 to-[#BBF7D0] md:block"
-              aria-hidden="true"
-            />
-            {HOW_IT_WORKS_STEPS.map((item, idx) => {
-              const Icon = item.Icon;
-              return (
-                <article
-                  key={item.step}
-                  className="relative flex flex-col items-start rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#C8102E]/50 hover:shadow-md"
-                >
-                  <div
-                    className={`relative z-10 inline-flex h-12 w-12 items-center justify-center rounded-2xl text-white shadow-sm ${
-                      idx === 4 ? "bg-[#16A34A]" : "bg-[#C8102E]"
-                    }`}
-                  >
-                    <Icon className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <p className="mt-4 text-[11px] font-extrabold uppercase tracking-wider text-[#C8102E]">
-                    {item.step}
-                  </p>
-                  <h3 className="mt-1 text-[16px] font-bold text-[#172033]">
-                    {item.title}
-                  </h3>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-[#475569]">
-                    {item.body}
-                  </p>
-                </article>
-              );
-            })}
+            {/* CARD 2 — DONATE BLOOD (Criteria Check Required First!) */}
+            <Link
+              href={donateHref}
+              className="group flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#DC2626] sm:p-6"
+            >
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[#DC2626]">
+                <Heart className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="mt-4">
+                <p className="text-[15px] font-extrabold uppercase tracking-wide text-[#0F172A] sm:text-[17px]">
+                  Donate Blood
+                </p>
+                <p className="mt-1 text-[12px] text-[#64748B] sm:text-[13px]">
+                  Pass eligibility criteria and respond to verified requests.
+                </p>
+              </div>
+            </Link>
+
+            {/* CARD 3 — BLOOD BANKS */}
+            <Link
+              href="/blood-banks"
+              className="group flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#DC2626] sm:p-6"
+            >
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                <Building2 className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="mt-4">
+                <p className="text-[15px] font-extrabold uppercase tracking-wide text-[#0F172A] sm:text-[17px]">
+                  Blood Banks
+                </p>
+                <p className="mt-1 text-[12px] text-[#64748B] sm:text-[13px]">
+                  Check blood stock and locate nearby blood banks.
+                </p>
+              </div>
+            </Link>
+
+            {/* CARD 4 — DONATION CAMPS */}
+            <Link
+              href="/camps"
+              className="group flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#16A34A] sm:p-6"
+            >
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F0FDF4] text-[#16A34A]">
+                <Calendar className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="mt-4">
+                <p className="text-[15px] font-extrabold uppercase tracking-wide text-[#0F172A] sm:text-[17px]">
+                  Donation Camps
+                </p>
+                <p className="mt-1 text-[12px] text-[#64748B] sm:text-[13px]">
+                  Discover and register for nearby blood donation camps.
+                </p>
+              </div>
+            </Link>
           </div>
         </section>
 
-        {/* 5. Interactive Radius Expansion Demonstration */}
-        <RadiusExpansionDemo
-          realBanksPreview={featuredBanks.map((b) => ({
-            id: b.id,
-            name: b.name,
-            district: b.district,
-            state: b.state,
-          }))}
-        />
-
-        {/* 6. Blood Groups and Blood Components */}
-        <BloodComponentsSection groupSummary={groupSummary} />
-
-        {/* 7. Verified Active Blood Requests (privacy-safe — zero patient PII publicly) */}
-        <section
-          className="border-y border-[#E5E7EB] bg-white py-12 md:py-16"
-          aria-labelledby="active-requests-heading"
-        >
-          <div className="bc-container">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div className="max-w-2xl">
-                <span className="inline-flex rounded-full bg-[#F0FDF4] px-3 py-1 text-[12px] font-bold uppercase tracking-wide text-[#15803D]">
-                  Hospital-Verified Requests
-                </span>
-                <h2
-                  id="active-requests-heading"
-                  className="mt-3 text-[28px] font-extrabold tracking-[-0.02em] text-[#172033] md:text-[34px]"
-                >
-                  Verified Active Blood Requests
-                </h2>
-                <p className="mt-1.5 text-[14px] text-[#475569]">
-                  Patient names, phone numbers, and supporting medical documents
-                  are never displayed publicly. Sign in as a donor or hospital to
-                  coordinate securely.
-                </p>
-              </div>
-              <Link href={requestHref} className="bc-btn-primary !min-h-[42px] !text-[14px]">
-                Request Blood
+        {/* SECTION 4 — MY ACTIVE REQUESTS (hidden when user has no active requests) */}
+        {myActiveRequests.length > 0 && (
+          <section className="bc-container py-5" aria-labelledby="my-active-heading">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 id="my-active-heading" className="text-[20px] font-extrabold text-[#0F172A]">
+                My Active Requests
+              </h2>
+              <Link href="/my-requests" className="text-[13px] font-bold text-[#DC2626] hover:underline">
+                View all →
               </Link>
             </div>
-
-            {verifiedActiveRequests.length === 0 ? (
-              <div className="mt-6 rounded-2xl border border-[#E5E7EB] bg-[#F8FAFC] p-8 text-center">
-                <p className="text-[16px] font-bold text-[#172033]">
-                  No verified active blood requests at this moment.
-                </p>
-                <p className="mt-1 text-[14px] text-[#475569]">
-                  Submit a request to begin hospital verification and matching.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {verifiedActiveRequests.map((req) => {
-                  const badge = requestStatusToBadge(req.status);
-                  return (
-                    <article
-                      key={req.id}
-                      className="flex flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-[#F8FAFC] p-5"
+            <div className="grid gap-3 md:grid-cols-3">
+              {myActiveRequests.map((req) => {
+                const badge = requestStatusToBadge(req.status);
+                const isCritical = req.urgency === "critical" || req.urgency === "emergency";
+                return (
+                  <article
+                    key={req.id}
+                    className={`rounded-2xl border bg-white p-4 shadow-sm ${
+                      isCritical ? "border-[#DC2626] ring-1 ring-[#DC2626]/20" : "border-[#E2E8F0]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-lg bg-[#FEF2F2] px-2.5 py-0.5 text-[16px] font-extrabold text-[#DC2626]">
+                        {req.bloodGroupUnknown ? "TBD" : formatBloodGroup(req.bloodGroup)}
+                      </span>
+                      <StatusBadge variant={badge.variant} label={badge.label} className="!text-[11px] !px-2 !py-0.5" />
+                    </div>
+                    <p className="mt-2 text-[14px] font-bold text-[#0F172A]">
+                      {req.hospitalName}
+                    </p>
+                    <p className="text-[12px] text-[#64748B]">
+                      {req.unitsRequested} unit(s) · {getBloodComponentLabel(req.bloodComponent, req.bloodComponentOther)} · Radius {req.currentRadiusKm} km
+                    </p>
+                    <Link
+                      href={`/requests/${req.id}`}
+                      className="mt-3 inline-flex items-center gap-1 text-[13px] font-bold text-[#DC2626] hover:underline"
                     >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="rounded-xl bg-[#FFF1F2] px-3 py-1 text-[20px] font-extrabold text-[#C8102E]">
-                            {req.bloodGroupUnknown
-                              ? "TBD"
-                              : formatBloodGroup(req.bloodGroup)}
-                          </span>
-                          <StatusBadge
-                            variant={badge.variant}
-                            label={badge.label}
-                            className="!text-[11px] !px-2.5 !py-0.5"
-                          />
-                        </div>
-                        <p className="mt-3 text-[15px] font-bold text-[#172033]">
-                          {getBloodComponentLabel(req.bloodComponent, req.bloodComponentOther)}{" "}
-                          · {req.unitsRequested} unit{req.unitsRequested === 1 ? "" : "s"}
-                        </p>
-                        <p className="mt-1 text-[13px] text-[#475569]">
-                          {req.hospitalName} · {req.locality}
-                        </p>
-                        <p className="mt-1 text-[12px] text-[#64748B]">
-                          Radius: <strong>{req.currentRadiusKm} km</strong> · Urgency:{" "}
-                          <strong className="uppercase">{req.urgency}</strong> · Needed{" "}
-                          {formatDateOnly(req.neededByDate)}
-                        </p>
-                      </div>
-                      <div className="mt-4 flex items-center justify-between border-t border-[#E5E7EB] pt-3 text-[13px]">
-                        <span className="font-mono text-[12px] text-[#64748B]">
-                          {req.id}
-                        </span>
-                        <Link
-                          href={user ? `/requests/${req.id}` : `/login?role=donor&next=/requests/${req.id}`}
-                          className="font-bold text-[#C8102E] hover:underline"
-                        >
-                          Respond / Track →
-                        </Link>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
+                      Track Request
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
-        {/* 8. Nearby Blood Banks and Stock Availability */}
-        <section
-          className="bc-container py-12 md:py-16"
-          aria-labelledby="banks-heading"
-        >
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="max-w-2xl">
-              <h2
-                id="banks-heading"
-                className="text-[28px] font-extrabold tracking-[-0.02em] text-[#172033] md:text-[34px]"
-              >
-                Nearby Blood Banks &amp; Stock Availability
+        {/* SECTION 5 — VERIFIED EMERGENCY REQUESTS (privacy-safe) */}
+        <section className="bc-container py-6" aria-labelledby="verified-emerg-heading">
+          <div className="flex flex-wrap items-end justify-between gap-2 mb-4">
+            <div>
+              <h2 id="verified-emerg-heading" className="text-[22px] font-extrabold text-[#0F172A]">
+                Verified Emergency Requests
               </h2>
-              <p className="mt-1.5 text-[15px] text-[#475569]">
-                Search across {OGD_SOURCE_META.statesCount} Indian States &amp; UTs.
-                Historic Sep 2015 entries stay marked stock unreported; live
-                partner updates always display timestamps.
+              <p className="text-[13px] text-[#64748B]">
+                Hospital-approved needs only. Patient identity and phone stay
+                private. Pass eligibility criteria before accepting to donate.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Link href="/find-blood" className="bc-btn-primary !min-h-[42px] !text-[14px]">
-                Open Find Blood Map
-              </Link>
-              <Link href="/blood-banks" className="bc-btn-neutral !min-h-[42px] !text-[14px]">
-                All-India Directory
-              </Link>
-            </div>
+            <Link href="/eligibility" className="text-[13px] font-bold text-[#DC2626] hover:underline">
+              Check donor eligibility →
+            </Link>
           </div>
 
-          <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {featuredBanks.map((bank) => (
-              <article
-                key={bank.id}
-                className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-sm"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFF1F2] text-[#C8102E]">
-                    <Building2 className="h-5 w-5" aria-hidden="true" />
+          {verifiedEmergencyRequests.length === 0 ? (
+            <div className="bc-card bg-white p-6 text-center text-[14px] text-[#64748B]">
+              No active hospital-verified emergency requests right now.
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {verifiedEmergencyRequests.map((req) => (
+                <article
+                  key={req.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[18px] font-extrabold text-[#DC2626]">
+                      {req.bloodGroupUnknown ? "?" : formatBloodGroup(req.bloodGroup)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-[15px] font-bold text-[#0F172A]">
+                        {getBloodComponentLabel(req.bloodComponent, req.bloodComponentOther)} ·{" "}
+                        {req.unitsRequested} unit{req.unitsRequested === 1 ? "" : "s"}
+                      </p>
+                      <p className="truncate text-[13px] text-[#64748B]">
+                        {req.hospitalName} · {req.locality} ·{" "}
+                        <strong className="uppercase text-[#B91C1C]">{req.urgency}</strong>
+                      </p>
+                    </div>
                   </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      bank.source.includes("Historic")
-                        ? "bg-[#FFFBEB] text-[#92400E]"
-                        : "bg-[#F0FDF4] text-[#15803D]"
-                    }`}
+                  <Link
+                    href={user?.role === "donor" ? `/requests/${req.id}` : "/eligibility"}
+                    className="bc-btn-secondary !min-h-[40px] !px-4 !text-[13px]"
                   >
-                    {bank.source}
+                    Respond
+                  </Link>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION 6 — UPCOMING DONATION CAMPS */}
+        <section className="bc-container py-6" aria-labelledby="upcoming-camps-heading">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 id="upcoming-camps-heading" className="text-[22px] font-extrabold text-[#0F172A]">
+              Upcoming Donation Camps
+            </h2>
+            <Link href="/camps" className="text-[13px] font-bold text-[#DC2626] hover:underline">
+              Explore all camps →
+            </Link>
+          </div>
+
+          {camps.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
+              <div className="flex items-start gap-3">
+                <Calendar className="mt-0.5 h-5 w-5 shrink-0 text-[#16A34A]" aria-hidden="true" />
+                <p className="text-[14px] text-[#475569]">
+                  No verified local camps posted yet — check official drives on
+                  e-RaktKosh. We never display fabricated camp dates.
+                </p>
+              </div>
+              <a
+                href="https://eraktkosh.mohfw.gov.in/eraktkoshPortal/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bc-btn-neutral !min-h-[40px] !px-4 !text-[13px]"
+              >
+                Official e-RaktKosh Camps
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-3">
+              {camps.slice(0, 3).map((camp) => (
+                <article key={camp.id} className="bc-card bg-white p-5 space-y-1.5">
+                  <p className="text-[12px] font-bold text-[#16A34A]">
+                    {formatDateOnly(camp.campDate)} · {camp.startTime}–{camp.endTime}
+                  </p>
+                  <h3 className="text-[16px] font-bold text-[#0F172A]">{camp.title}</h3>
+                  <p className="text-[13px] text-[#64748B]">
+                    {camp.venue}, {camp.district}
+                  </p>
+                  <Link href="/camps" className="inline-block pt-1 text-[13px] font-bold text-[#DC2626] hover:underline">
+                    Register →
+                  </Link>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION 7 — HOW BLOODCONNECT WORKS + Interactive Radius Expansion */}
+        <section className="bc-container py-6" aria-labelledby="how-simple-heading">
+          <h2 id="how-simple-heading" className="text-[22px] font-extrabold text-[#0F172A] mb-4">
+            How BloodConnect Works
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { n: "1", t: "Submit a blood request", d: "Add hospital, blood group, component, and units.", Icon: Droplet },
+              { n: "2", t: "Hospital verifies requirement", d: "Only authorised hospitals trigger donor alerts.", Icon: ShieldCheck },
+              { n: "3", t: "Search banks & nearby donors", d: "Hybrid inventory + 5 → 10 → 25 km matching.", Icon: Radar },
+              { n: "4", t: "Coordinate & complete", d: "Hospital confirms safe completion & closes alerts.", Icon: UserCheck },
+            ].map(({ n, t, d, Icon }) => (
+              <div key={n} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#FEF2F2] text-[#DC2626]">
+                    <Icon className="h-5 w-5" aria-hidden="true" />
                   </span>
+                  <span className="text-[12px] font-extrabold text-[#94A3B8]">STEP {n}</span>
                 </div>
-                <h3 className="mt-3 text-[16px] font-bold text-[#172033]">
-                  {bank.name}
-                </h3>
-                <p className="mt-1 text-[13px] text-[#475569]">
-                  {bank.district}, {bank.state}
-                </p>
-                <p className="mt-2 flex items-center gap-1.5 text-[12px] text-[#64748B]">
-                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                  {bank.freshUpdatedAt
-                    ? `Updated ${formatRelativeTime(bank.freshUpdatedAt)}`
-                    : "Stock unreported — confirm by phone"}
-                </p>
-              </article>
+                <h3 className="mt-3 text-[15px] font-bold text-[#0F172A]">{t}</h3>
+                <p className="mt-1 text-[13px] text-[#64748B]">{d}</p>
+              </div>
             ))}
           </div>
         </section>
 
-        {/* 9. Upcoming Blood Donation Camps */}
-        <section
-          className="border-y border-[#E5E7EB] bg-white py-12 md:py-16"
-          aria-labelledby="camps-heading"
-        >
-          <div className="bc-container">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div className="max-w-2xl">
-                <h2
-                  id="camps-heading"
-                  className="text-[28px] font-extrabold tracking-[-0.02em] text-[#172033] md:text-[34px]"
-                >
-                  Upcoming Blood Donation Camps
-                </h2>
-                <p className="mt-1.5 text-[15px] text-[#475569]">
-                  Verified drives published by hospitals, blood banks, or admins.
-                </p>
-              </div>
-              <Link href="/camps" className="bc-btn-secondary !min-h-[42px] !text-[14px]">
-                View All Camps
-              </Link>
-            </div>
+        <RadiusExpansionDemo />
 
-            {camps.length === 0 ? (
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E5E7EB] bg-[#F8FAFC] p-6">
-                <div className="flex items-start gap-3 max-w-2xl">
-                  <Calendar className="mt-1 h-5 w-5 shrink-0 text-[#C8102E]" aria-hidden="true" />
-                  <div>
-                    <p className="text-[15px] font-bold text-[#172033]">
-                      No local camps scheduled in BloodConnect right now
-                    </p>
-                    <p className="text-[13px] text-[#475569]">
-                      We never display invented camp schedules. Check official
-                      statewide drives on e-RaktKosh or register as a voluntary
-                      donor to get notified.
-                    </p>
-                  </div>
-                </div>
-                <a
-                  href="https://eraktkosh.mohfw.gov.in/eraktkoshPortal/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="bc-btn-neutral !min-h-[42px] !text-[13px]"
-                >
-                  Official e-RaktKosh Camps
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-              </div>
-            ) : (
-              <div className="mt-6 grid gap-4 md:grid-cols-3">
-                {camps.slice(0, 3).map((camp) => (
-                  <article
-                    key={camp.id}
-                    className="rounded-2xl border border-[#E5E7EB] bg-[#F8FAFC] p-5"
-                  >
-                    <p className="text-[12px] font-bold text-[#C8102E]">
-                      {formatDateOnly(camp.campDate)} · {camp.startTime}–{camp.endTime}
-                    </p>
-                    <h3 className="mt-1 text-[16px] font-bold text-[#172033]">
-                      {camp.title}
-                    </h3>
-                    <p className="mt-1 text-[13px] text-[#475569]">
-                      {camp.venue}, {camp.district}
-                    </p>
-                  </article>
-                ))}
-              </div>
-            )}
+        {/* SECTION 8 — COMMUNITY IMPACT (strictly actual database values) */}
+        <section className="bc-container pb-12" aria-labelledby="impact-heading">
+          <div className="mb-5 text-center">
+            <h2 id="impact-heading" className="text-[24px] font-extrabold text-[#0F172A]">
+              Community Impact (Live Database Counts)
+            </h2>
+            <p className="mt-1 text-[13px] text-[#64748B]">
+              Real database records only — zero fabricated statistics.
+            </p>
           </div>
-        </section>
-
-        {/* 10. Why Choose BloodConnect? */}
-        <section className="bc-container py-12 md:py-16" aria-labelledby="why-heading">
-          <h2
-            id="why-heading"
-            className="text-center text-[28px] font-extrabold tracking-[-0.02em] text-[#172033] md:text-[36px]"
-          >
-            Why Choose BloodConnect?
-          </h2>
-          <div className="mt-8 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
-            {[
-              {
-                Icon: ShieldCheck,
-                title: "Hospital-Verified Requests",
-                desc: "Every patient request starts as Pending Hospital Verification so only authentic clinical needs trigger donor alerts.",
-              },
-              {
-                Icon: Radar,
-                title: "Auto Expanding Radius",
-                desc: "Starts at 5 km and automatically widens to 10 km → 25 km if more responses are needed, stopping once met.",
-              },
-              {
-                Icon: Lock,
-                title: "Privacy & Consent First",
-                desc: "No donor pins or phone numbers are public. Contact shares only after acceptance and closes automatically upon completion.",
-              },
-              {
-                Icon: UserCheck,
-                title: "Component-Specific Rules",
-                desc: "PRBC, Whole Blood, Platelets, FFP, and Cryoprecipitate never share one-size-fits-all compatibility logic.",
-              },
-            ].map((item) => {
-              const Icon = item.Icon;
-              return (
-                <div
-                  key={item.title}
-                  className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm"
-                >
-                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF1F2] text-[#C8102E]">
-                    <Icon className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-4 text-[17px] font-bold text-[#172033]">
-                    {item.title}
-                  </h3>
-                  <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
-                    {item.desc}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* 11. Impact Statistics (actual DB values only) */}
-        <section
-          className="border-y border-[#E5E7EB] bg-[#F8FAFC] py-12 md:py-16"
-          aria-labelledby="stats-heading"
-        >
-          <div className="bc-container">
-            <div className="mx-auto mb-8 max-w-2xl text-center">
-              <h2
-                id="stats-heading"
-                className="text-[28px] font-extrabold tracking-[-0.02em] text-[#172033] md:text-[34px]"
-              >
-                Transparent Platform Coverage
-              </h2>
-              <p className="mt-1.5 text-[14px] text-[#475569]">
-                Live counts read directly from BloodConnect&apos;s database and
-                integrated directory — zero fabricated figures.
-              </p>
-            </div>
-            <ImpactCounters stats={impactStats} />
-          </div>
-        </section>
-
-        {/* 12. Frequently Asked Questions */}
-        <section className="bc-container py-12 md:py-16" aria-labelledby="faq-heading">
-          <div className="mx-auto max-w-3xl space-y-6">
-            <div className="text-center">
-              <h2
-                id="faq-heading"
-                className="text-[28px] font-extrabold tracking-[-0.02em] text-[#172033] md:text-[34px]"
-              >
-                Frequently Asked Questions
-              </h2>
-            </div>
-            <FaqAccordion />
-          </div>
-        </section>
-
-        {/* 13. Become a Donor Call-to-Action */}
-        <section className="bc-container pb-14">
-          <div className="overflow-hidden rounded-3xl bg-[linear-gradient(125deg,#8B0015_0%,#C8102E_58%,#E11D48_100%)] p-8 text-white shadow-xl md:p-12">
-            <div className="flex flex-wrap items-center justify-between gap-6">
-              <div className="max-w-2xl">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[12px] font-bold">
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Voluntary · Private · Consent-Based
-                </span>
-                <h2 className="mt-3 text-[28px] font-extrabold leading-tight md:text-[38px]">
-                  Be the connection someone is waiting for.
-                </h2>
-                <p className="mt-2 text-[15px] text-white/90 md:text-[16px]">
-                  Complete a quick preliminary eligibility check (English or
-                  Kannada) and register as a voluntary donor. Control your
-                  availability anytime — your contact stays private until you
-                  say yes.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-3">
-                <Link
-                  href="/register?role=donor"
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-white px-6 text-[15px] font-bold text-[#C8102E] shadow transition-transform hover:scale-[1.02]"
-                >
-                  Become a Donor
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </Link>
-                <Link
-                  href="/eligibility"
-                  className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-white/60 px-5 text-[15px] font-semibold text-white hover:bg-white/10"
-                >
-                  Check Eligibility
-                </Link>
-              </div>
-            </div>
-          </div>
+          <ImpactCounters stats={impactStats} />
         </section>
       </main>
 
-      {/* 14. Footer */}
       <SiteFooter />
     </>
   );

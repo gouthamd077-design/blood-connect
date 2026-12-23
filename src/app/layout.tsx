@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, Noto_Sans_Kannada } from "next/font/google";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { MobileBottomNav } from "@/components/MobileBottomNav";
 import { getBackendMode } from "@/lib/env";
 import "./globals.css";
 
@@ -56,7 +57,8 @@ export default function RootLayout({
           Skip to main content
         </a>
         <OfflineBanner demoMode={demoMode} />
-        {children}
+        <div className="flex flex-1 flex-col pb-[64px] lg:pb-0">{children}</div>
+        <MobileBottomNav />
       </body>
     </html>
   );

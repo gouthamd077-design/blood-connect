@@ -9,11 +9,11 @@ import type { SessionUser } from "@/lib/types";
 
 const NAV_LINKS = [
   { href: "/", label: "Home" },
-  { href: "/how-it-works", label: "How It Works" },
-  { href: "/find-blood", label: "Find Blood" },
+  { href: "/request-blood", label: "Request Blood" },
+  { href: "/eligibility", label: "Donate Blood" },
   { href: "/blood-banks", label: "Blood Banks" },
   { href: "/camps", label: "Donation Camps" },
-  { href: "/about", label: "About Us" },
+  { href: "/my-requests", label: "My Requests" },
 ];
 
 const LOGIN_ROLES = [
