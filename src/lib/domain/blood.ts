@@ -23,6 +23,18 @@ export function normalizeBloodGroup(input: string): BloodGroup | null {
     : null;
 }
 
+/**
+ * Safely decodes a blood group from URL query strings where an unencoded `+`
+ * gets turned into a trailing space by `URLSearchParams` (e.g. `?group=A+` -> `"A "`).
+ * Never guesses `+` when no sign/space was present (e.g. bare `"A"` returns `null`).
+ */
+export function decodeBloodGroupParam(raw: string | null | undefined): BloodGroup | null {
+  if (!raw) return null;
+  const upper = raw.toUpperCase().replace("−", "-");
+  const restored = /^(A|B|O|AB) $/.test(upper) ? `${upper.trim()}+` : upper.trim();
+  return normalizeBloodGroup(restored);
+}
+
 export function bloodGroupKey(group: BloodGroup): string {
   return group.replace("+", "_pos").replace("-", "_neg");
 }

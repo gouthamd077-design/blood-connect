@@ -114,7 +114,7 @@ export function InteractiveDonorMap({
   const [radiusKm, setRadiusKm] = useState<number>(
     [5, 10, 25].includes(initialRadiusKm) ? initialRadiusKm : 5
   );
-  const [layer, setLayer] = useState<LayerFilter>("all");
+  const [layer, setLayer] = useState<LayerFilter>("donors");
   const [viewMode, setViewMode] = useState<ViewMode>("combined");
   const [groupFilter, setGroupFilter] = useState<string>(initialBloodGroup);
   const [compFilter, setCompFilter] = useState<string>(initialComponent);
@@ -592,7 +592,7 @@ export function InteractiveDonorMap({
             {(
               [
                 ["all", "All"],
-                ["donors", "Donors"],
+                ["donors", "Individual Donors"],
                 ["blood_banks", "Blood Banks"],
                 ["hospitals", "Hospitals"],
               ] as Array<[LayerFilter, string]>

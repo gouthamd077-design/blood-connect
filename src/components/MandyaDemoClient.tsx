@@ -84,7 +84,7 @@ export function MandyaDemoClient({
     return base;
   });
   const [hydrated, setHydrated] = useState(false);
-  const [mapFilter, setMapFilter] = useState<DemoMapFilter>("all");
+  const [mapFilter, setMapFilter] = useState<DemoMapFilter>("donors");
   const [viewMode, setViewMode] = useState<"map" | "list">("map");
   const [fullscreen, setFullscreen] = useState(false);
   const [selected, setSelected] = useState<DemoSelectedEntity>(null);
@@ -101,7 +101,7 @@ export function MandyaDemoClient({
         const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as MandyaDemoState;
-          if (parsed && Array.isArray(parsed.donors) && parsed.donors.length === 4) {
+          if (parsed && Array.isArray(parsed.donors) && parsed.donors.length >= 32) {
             setState({
               ...parsed,
               activeRole: initialRole ?? parsed.activeRole,
@@ -143,9 +143,9 @@ export function MandyaDemoClient({
     [state.hospitals, state.request.hospitalId]
   );
 
-  const selectedBloodGroup: BloodGroup = state.request.bloodGroup ?? "B+";
+  const selectedBloodGroup: BloodGroup = state.request.bloodGroup ?? "A+";
 
-  // Dynamic Haversine-computed lists
+  // Dynamic Haversine-computed lists filtered by selected blood group & radius
   const donorsInRadius: DemoDonorWithDistance[] = useMemo(
     () =>
       getDonorsWithDistances(
@@ -153,9 +153,19 @@ export function MandyaDemoClient({
         centerHospital,
         state.radiusKm,
         demoNowMs,
-        { includeAcceptedOutsideRadius: false }
+        {
+          bloodGroup: state.request.bloodGroupUnknown ? null : selectedBloodGroup,
+          includeAcceptedOutsideRadius: false,
+        }
       ),
-    [state.donors, centerHospital, state.radiusKm, demoNowMs]
+    [
+      state.donors,
+      centerHospital,
+      state.radiusKm,
+      demoNowMs,
+      state.request.bloodGroupUnknown,
+      selectedBloodGroup,
+    ]
   );
 
   const allDonorsWithDist: DemoDonorWithDistance[] = useMemo(
@@ -506,9 +516,10 @@ export function MandyaDemoClient({
               Interactive Mandya BloodConnect Demo
             </h1>
             <p className="text-[14px] text-[#475569]">
-              India · Karnataka · Mandya · {centerHospital.name} — 4 donors, 3
-              blood banks, 2 hospitals, 2 donation camps with live Haversine
-              radius search.
+              India · Karnataka · Mandya · {centerHospital.name} —{" "}
+              <strong>{state.donors.length} fictional donors</strong> (4 for
+              every blood group), 3 blood banks, 2 hospitals &amp; 2 donation
+              camps with live Haversine radius search.
             </p>
           </div>
 
@@ -1114,6 +1125,41 @@ export function MandyaDemoClient({
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   {/* Radius Buttons + Slider */}
                   <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[12px] font-bold uppercase tracking-wide text-[#64748B]">
+                        Blood Group:
+                      </span>
+                      {BLOOD_GROUPS.map((bg) => {
+                        const activeBg =
+                          !state.request.bloodGroupUnknown &&
+                          selectedBloodGroup === bg;
+                        return (
+                          <button
+                            key={bg}
+                            type="button"
+                            onClick={() => {
+                              setState((prev) => ({
+                                ...prev,
+                                request: {
+                                  ...prev.request,
+                                  bloodGroup: bg,
+                                  bloodGroupUnknown: false,
+                                },
+                              }));
+                              setSelected(null);
+                            }}
+                            aria-pressed={activeBg}
+                            className={`rounded-lg px-2.5 py-1 text-[12px] font-extrabold transition-all ${
+                              activeBg
+                                ? "bg-[#0F172A] text-white"
+                                : "border border-[#CBD5E1] bg-white text-[#334155] hover:border-[#DC2626]"
+                            }`}
+                          >
+                            {formatBloodGroup(bg)}
+                          </button>
+                        );
+                      })}
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[12px] font-bold uppercase tracking-wide text-[#64748B]">
                         Search Radius:
@@ -1206,7 +1252,7 @@ export function MandyaDemoClient({
                     {(
                       [
                         { id: "all", label: "All" },
-                        { id: "donors", label: "Donors" },
+                        { id: "donors", label: "Individual Donors" },
                         { id: "blood_banks", label: "Blood Banks" },
                         { id: "hospitals", label: "Hospitals" },
                         { id: "camps", label: "Donation Camps" },
@@ -1412,90 +1458,243 @@ export function MandyaDemoClient({
                     </div>
                   )}
 
-                  {/* Quick Clickable Donor Strip (Bidirectional Highlight with Map) */}
-                  <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-[14px] font-extrabold text-[#0F172A]">
-                        Matching Donors Inside {state.radiusKm} km (
-                        {donorsInRadius.length})
-                      </h3>
-                      <span className="text-[11px] text-[#64748B]">
-                        Click any donor to highlight their marker on the map
-                      </span>
-                    </div>
-                    {donorsInRadius.length === 0 ? (
-                      <p className="text-[13px] text-[#64748B]">
-                        No active donors inside {state.radiusKm} km. Try expanding
-                        to 10 km or 25 km, or check Donor View availability.
-                      </p>
-                    ) : (
-                      <div className="grid gap-2.5 sm:grid-cols-2">
-                        {donorsInRadius.map((entry) => {
-                          const isAccepted =
-                            entry.donor.responseStatus === "accepted" ||
-                            entry.donor.responseStatus === "on_the_way";
-                          const isSel =
-                            selected?.type === "donor" &&
-                            selected.id === entry.donor.id;
-                          return (
-                            <button
-                              key={entry.donor.id}
-                              type="button"
-                              onClick={() =>
-                                setSelected({ type: "donor", id: entry.donor.id })
-                              }
-                              className={`flex items-center justify-between gap-2 rounded-xl border-2 p-3 text-left transition-all ${
-                                isSel
-                                  ? "border-[#0F172A] bg-[#F8FAFC] shadow-sm"
-                                  : isAccepted
-                                    ? "border-[#C4B5FD] bg-[#F5F3FF]"
-                                    : "border-[#E2E8F0] hover:border-[#16A34A]"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <span
-                                  className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white ${
-                                    isAccepted ? "bg-[#7C3AED]" : "bg-[#16A34A]"
-                                  }`}
-                                >
-                                  {entry.donor.bloodGroup}
-                                </span>
-                                <div className="min-w-0">
-                                  <p className="truncate text-[13px] font-extrabold text-[#0F172A]">
-                                    {entry.donor.name}
-                                  </p>
-                                  <p className="truncate text-[11px] text-[#64748B]">
-                                    {entry.donor.locationLabel} ·{" "}
-                                    <strong>{entry.distanceKm} km</strong>
-                                  </p>
-                                </div>
-                              </div>
-                              <span
-                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  isAccepted
-                                    ? "bg-[#7C3AED] text-white"
-                                    : entry.donor.responseStatus === "invited"
-                                      ? "bg-[#FEF3C7] text-[#92400E]"
-                                      : entry.donor.responseStatus === "declined"
-                                        ? "bg-[#FEE2E2] text-[#991B1B]"
-                                        : "bg-[#DCFCE7] text-[#166534]"
+                  {/* Ordered 3-category results directly below the map: 1. INDIVIDUAL DONORS FIRST */}
+                  <div className="space-y-4">
+                    {/* 1. AVAILABLE INDIVIDUAL DONORS (FIRST!) */}
+                    <section className="rounded-2xl border-2 border-[#16A34A]/40 bg-white p-4 sm:p-5 space-y-3 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-[16px] font-extrabold uppercase tracking-wide text-[#15803D]">
+                            1. Available Individual Donors — {donorsInRadius.length} Found
+                          </h3>
+                          <p className="text-[12px] text-[#64748B]">
+                            Blood Group: <strong>{formatBloodGroup(selectedBloodGroup)}</strong> ·{" "}
+                            Within <strong>{state.radiusKm} km</strong> of {centerHospital.name} ·{" "}
+                            Simulated hospital verification approved
+                          </p>
+                        </div>
+                        {state.radiusKm < 25 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setState((prev) => ({
+                                ...prev,
+                                radiusKm: prev.radiusKm < 10 ? 10 : 25,
+                              }))
+                            }
+                            className="rounded-xl border border-[#16A34A] bg-[#F0FDF4] px-3 py-1.5 text-[12px] font-bold text-[#15803D] hover:bg-[#DCFCE7]"
+                          >
+                            Expand to {state.radiusKm < 10 ? "10" : "25"} km
+                          </button>
+                        )}
+                      </div>
+
+                      {donorsInRadius.length === 0 ? (
+                        <p className="rounded-xl bg-[#F8FAFC] p-4 text-[13px] text-[#64748B]">
+                          No active {formatBloodGroup(selectedBloodGroup)} donors inside{" "}
+                          {state.radiusKm} km. Expand the radius or reconfirm availability in Donor View.
+                        </p>
+                      ) : (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {donorsInRadius.map((entry) => {
+                            const isAccepted =
+                              entry.donor.responseStatus === "accepted" ||
+                              entry.donor.responseStatus === "on_the_way";
+                            const isSel =
+                              selected?.type === "donor" &&
+                              selected.id === entry.donor.id;
+                            return (
+                              <article
+                                key={entry.donor.id}
+                                className={`rounded-2xl border-2 p-4 space-y-3 transition-all ${
+                                  isSel
+                                    ? "border-[#0F172A] bg-[#F8FAFC] shadow-sm"
+                                    : isAccepted
+                                      ? "border-[#C4B5FD] bg-[#F5F3FF]"
+                                      : "border-[#BBF7D0] bg-[#F0FDF4]/40 hover:border-[#16A34A]"
                                 }`}
                               >
-                                {entry.donor.responseStatus === "on_the_way"
-                                  ? "On My Way"
-                                  : isAccepted
-                                    ? "Accepted"
-                                    : entry.donor.responseStatus === "invited"
-                                      ? "Notified"
-                                      : entry.donor.responseStatus === "declined"
-                                        ? "Declined"
-                                        : "Available"}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelected({ type: "donor", id: entry.donor.id })
+                                  }
+                                  className="flex w-full items-start justify-between gap-2 text-left"
+                                >
+                                  <div className="flex items-center gap-2.5">
+                                    <span
+                                      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[12px] font-black text-white ${
+                                        isAccepted ? "bg-[#7C3AED]" : "bg-[#16A34A]"
+                                      }`}
+                                    >
+                                      {formatBloodGroup(entry.donor.bloodGroup)}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <p className="text-[15px] font-extrabold text-[#0F172A]">
+                                        {entry.donor.name}
+                                      </p>
+                                      <p className="text-[12px] text-[#475569]">
+                                        {entry.donor.locationLabel} ·{" "}
+                                        <strong>{entry.distanceKm} km</strong>
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      isAccepted
+                                        ? "bg-[#7C3AED] text-white"
+                                        : entry.donor.responseStatus === "invited"
+                                          ? "bg-[#FEF3C7] text-[#92400E]"
+                                          : entry.donor.responseStatus === "declined"
+                                            ? "bg-[#FEE2E2] text-[#991B1B]"
+                                            : "bg-[#DCFCE7] text-[#166534]"
+                                    }`}
+                                  >
+                                    {entry.donor.responseStatus === "on_the_way"
+                                      ? "On My Way"
+                                      : isAccepted
+                                        ? "Accepted"
+                                        : entry.donor.responseStatus === "invited"
+                                          ? "Notified"
+                                          : entry.donor.responseStatus === "declined"
+                                            ? "Declined"
+                                            : "Available to Donate"}
+                                  </span>
+                                </button>
+
+                                <div className="text-[11px] text-[#475569] space-y-0.5">
+                                  <p>
+                                    <strong>Phone:</strong> {entry.donor.demoPhone} ·{" "}
+                                    <span className="font-semibold text-[#15803D]">
+                                      Verified in demo
+                                    </span>
+                                  </p>
+                                  <p>
+                                    <strong>Last Confirmed:</strong>{" "}
+                                    {getDemoRelativeDayLabel(
+                                      entry.donor.confirmedAt,
+                                      demoNowMs
+                                    )}{" "}
+                                    · <strong>{entry.donor.verifiedDonations}</strong>{" "}
+                                    demo donations
+                                  </p>
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDialog({
+                                        kind: "call",
+                                        title: `Call ${entry.donor.name} (Demo)`,
+                                        subtitle:
+                                          "Demo mode simulates calling without contacting real people.",
+                                        phone: entry.donor.demoPhone,
+                                        targetType: "donor",
+                                      })
+                                    }
+                                    className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-2 text-[11px] font-bold text-[#0F172A] hover:border-[#16A34A]"
+                                  >
+                                    CALL NOW
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMessageDraft(
+                                        `Hi ${entry.donor.name}, ${formatBloodGroup(selectedBloodGroup)} ${getSimpleComponentTitle(state.request.component)} is needed at ${centerHospital.name} (Demo).`
+                                      );
+                                      setDialog({
+                                        kind: "message",
+                                        title: `Message ${entry.donor.name} (Demo)`,
+                                        targetType: "donor",
+                                        preset: "",
+                                      });
+                                    }}
+                                    className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-2 text-[11px] font-bold text-[#0F172A] hover:border-[#2563EB]"
+                                  >
+                                    MESSAGE
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => requestDonationFromDonor(entry)}
+                                    className="rounded-lg bg-[#DC2626] px-2 py-2 text-[11px] font-bold text-white hover:bg-[#B91C1C]"
+                                  >
+                                    REQUEST
+                                  </button>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* 2. NEARBY BLOOD BANKS */}
+                    <section className="rounded-2xl border border-[#BFDBFE] bg-white p-4 space-y-2.5">
+                      <h3 className="text-[14px] font-extrabold uppercase tracking-wide text-[#1D4ED8]">
+                        2. Nearby Blood Banks — {bloodBanksInRadius.length} Found
+                      </h3>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {bloodBanksInRadius.map((entry) => (
+                          <button
+                            key={entry.bank.id}
+                            type="button"
+                            onClick={() =>
+                              setSelected({ type: "blood_bank", id: entry.bank.id })
+                            }
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] p-3 text-left hover:border-[#2563EB]"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-extrabold text-[#0F172A]">
+                                {entry.bank.name}
+                              </p>
+                              <p className="text-[11px] text-[#64748B]">
+                                {entry.distanceKm} km · {entry.bank.category}
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                              {entry.bank.scenario.replace(/_/g, " ")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+
+                    {/* 3. NEARBY HOSPITALS */}
+                    <section className="rounded-2xl border border-[#FECACA] bg-white p-4 space-y-2.5">
+                      <h3 className="text-[14px] font-extrabold uppercase tracking-wide text-[#B91C1C]">
+                        3. Nearby Hospitals — {state.hospitals.length} Listed
+                      </h3>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {state.hospitals.map((h) => {
+                          const dist = Number(
+                            haversineKm(centerHospital.location, h.location).toFixed(1)
+                          );
+                          return (
+                            <button
+                              key={h.id}
+                              type="button"
+                              onClick={() =>
+                                setSelected({ type: "hospital", id: h.id })
+                              }
+                              className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] p-3 text-left hover:border-[#DC2626]"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-[13px] font-extrabold text-[#0F172A]">
+                                  {h.name}
+                                </p>
+                                <p className="text-[11px] text-[#64748B]">
+                                  {dist} km · {h.locationLabel}
+                                </p>
+                              </div>
+                              <span className="shrink-0 rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[10px] font-bold text-[#B91C1C]">
+                                {h.id === centerHospital.id ? "Center" : "Select"}
                               </span>
                             </button>
                           );
                         })}
                       </div>
-                    )}
+                    </section>
                   </div>
                 </div>
 
@@ -2075,7 +2274,16 @@ export function MandyaDemoClient({
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {state.donors.map((d) => {
+                {state.donors
+                  .filter(
+                    (d) =>
+                      d.bloodGroup === selectedBloodGroup ||
+                      d.id === activeDonor.id ||
+                      state.notifications.some(
+                        (n) => n.toRole === "donor" && n.donorId === d.id
+                      )
+                  )
+                  .map((d) => {
                   const hasNotif = state.notifications.some(
                     (n) =>
                       n.toRole === "donor" &&

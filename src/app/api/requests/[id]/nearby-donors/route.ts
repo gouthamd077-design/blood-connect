@@ -2,11 +2,11 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
-import { haversineKm, isComponentCompatible } from "@/lib/domain/blood";
+import { decodeBloodGroupParam, haversineKm, isComponentCompatible } from "@/lib/domain/blood";
 import { isAvailabilityFresh, isIntervalEligible } from "@/lib/domain/matching";
 import { getBackendMode, getSessionSecret } from "@/lib/env";
 import { queryPublicStock } from "@/lib/services/stock-service";
-import type { BloodComponent, BloodGroup, GeoPoint } from "@/lib/types";
+import type { BloodComponent, GeoPoint } from "@/lib/types";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -55,7 +55,11 @@ export async function GET(
   const { id } = await context.params;
   const { searchParams } = new URL(request.url);
   const radiusRaw = Number(searchParams.get("radius") ?? "");
-  const bloodGroupParam = (searchParams.get("group") ?? "").trim().toUpperCase();
+  const bloodGroupRaw = searchParams.get("group");
+  const decodedGroupFilter =
+    bloodGroupRaw && bloodGroupRaw.trim().toUpperCase() !== "ALL"
+      ? decodeBloodGroupParam(bloodGroupRaw)
+      : null;
   const componentParam = (searchParams.get("component") ?? "").trim() as BloodComponent | "";
   const availableOnly = searchParams.get("availableOnly") === "true";
   const acceptedOnly = searchParams.get("acceptedOnly") === "true";
@@ -131,11 +135,8 @@ export async function GET(
   const effectiveComponent: BloodComponent =
     componentParam || bloodReq.bloodComponent || "whole_blood";
   const targetGroup =
-    bloodGroupParam && bloodGroupParam !== "ALL"
-      ? (bloodGroupParam as BloodGroup)
-      : bloodReq.bloodGroupUnknown
-        ? null
-        : bloodReq.bloodGroup;
+    decodedGroupFilter ??
+    (bloodReq.bloodGroupUnknown ? null : bloodReq.bloodGroup);
 
   let totalAvailableInRadius = 0;
   let matchingCount = 0;
@@ -179,10 +180,10 @@ export async function GET(
 
       if (availableOnly && !isCurrentlyAvailable) continue;
       if (acceptedOnly && !isAcceptedOrTravelling) continue;
-      if (bloodGroupParam && bloodGroupParam !== "ALL" && donor.bloodGroup !== bloodGroupParam) {
+      if (decodedGroupFilter && donor.bloodGroup !== decodedGroupFilter) {
         continue;
       }
-      if (!bloodGroupParam && !isCompatible && !isAcceptedOrTravelling) continue;
+      if (!decodedGroupFilter && !isCompatible && !isAcceptedOrTravelling) continue;
 
       const contactVerified = Boolean(donor.phone && donor.phone.trim().length >= 7);
       if (verifiedOnly && !contactVerified) continue;

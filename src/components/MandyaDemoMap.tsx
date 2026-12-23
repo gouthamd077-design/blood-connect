@@ -160,27 +160,26 @@ export function MandyaDemoMap({
     const showDonors = filter === "all" || filter === "donors";
     const showCamps = filter === "all" || filter === "camps";
 
-    // 1. RED — Hospitals
-    if (showHospitals) {
-      for (const h of hospitals) {
-        const isCenter = h.id === centerHospital.id;
-        const isSel = selected?.type === "hospital" && selected.id === h.id;
-        const icon = L.divIcon({
-          className: "",
-          html: `<div title="${h.name}" style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
-            <div style="width:${isCenter || isSel ? 40 : 34}px;height:${isCenter || isSel ? 40 : 34}px;border-radius:12px;background:#DC2626;color:#fff;border:3px solid ${isSel ? "#0F172A" : "#fff"};box-shadow:0 6px 16px rgba(220,38,38,0.42);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:16px;">H</div>
-            <span style="margin-top:2px;background:#0F172A;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.2);">${
-              isCenter ? "Center Hospital" : "Hospital"
-            }</span>
-          </div>`,
-          iconSize: [0, 0],
-        });
-        const marker = L.marker([h.location.lat, h.location.lng], {
-          icon,
-          zIndexOffset: isCenter ? 1000 : 850,
-        }).addTo(group);
-        marker.on("click", () => onSelect({ type: "hospital", id: h.id }));
-      }
+    // 1. RED — Hospitals (always keep Center Hospital visible as reference for radius!)
+    for (const h of hospitals) {
+      const isCenter = h.id === centerHospital.id;
+      if (!showHospitals && !isCenter) continue;
+      const isSel = selected?.type === "hospital" && selected.id === h.id;
+      const icon = L.divIcon({
+        className: "",
+        html: `<div title="${h.name}" style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
+          <div style="width:${isCenter || isSel ? 40 : 34}px;height:${isCenter || isSel ? 40 : 34}px;border-radius:12px;background:#DC2626;color:#fff;border:3px solid ${isSel ? "#0F172A" : "#fff"};box-shadow:0 6px 16px rgba(220,38,38,0.42);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:16px;">H</div>
+          <span style="margin-top:2px;background:#0F172A;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.2);">${
+            isCenter ? "Center Hospital" : "Hospital"
+          }</span>
+        </div>`,
+        iconSize: [0, 0],
+      });
+      const marker = L.marker([h.location.lat, h.location.lng], {
+        icon,
+        zIndexOffset: isCenter ? 1000 : 850,
+      }).addTo(group);
+      marker.on("click", () => onSelect({ type: "hospital", id: h.id }));
     }
 
     // 2. BLUE — Blood Banks (highlight banks inside radius; still show all when Blood Banks filter is active)
@@ -253,9 +252,10 @@ export function MandyaDemoMap({
           className: "",
           html: `<div title="${d.name} (${d.bloodGroup}) - ${entry.distanceKm} km" style="transform:translate(-50%,-50%);position:relative;display:flex;flex-direction:column;align-items:center;cursor:pointer;">
             <div style="position:relative;display:flex;align-items:center;justify-content:center;">
-              <span class="bc-radar-pulse" style="position:absolute;width:${isSel ? 54 : 46}px;height:${isSel ? 54 : 46}px;border-radius:999px;border:2px solid ${bg};"></span>
-              <div style="width:${isSel ? 44 : 38}px;height:${isSel ? 44 : 38}px;border-radius:999px;background:${bg};color:#fff;border:3px solid ${isSel ? "#0F172A" : "#fff"};box-shadow:0 0 0 4px ${ring};display:flex;align-items:center;justify-content:center;font-weight:900;font-size:12px;">
-                ${d.bloodGroup.replace("-", "−")}
+              <span class="bc-radar-pulse" style="position:absolute;width:${isSel ? 58 : 50}px;height:${isSel ? 58 : 50}px;border-radius:999px;border:2px solid ${bg};"></span>
+              <div style="width:${isSel ? 48 : 42}px;height:${isSel ? 48 : 42}px;border-radius:999px;background:${bg};color:#fff;border:3px solid ${isSel ? "#0F172A" : "#fff"};box-shadow:0 0 0 4px ${ring};display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="margin-bottom:1px;opacity:0.95;"><circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/></svg>
+                <span style="font-weight:900;font-size:10px;letter-spacing:-0.02em;">${d.bloodGroup.replace("-", "−")}</span>
               </div>
               ${
                 d.responseStatus === "on_the_way"
@@ -368,7 +368,7 @@ export function MandyaDemoMap({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[#CBD5E1] bg-white px-3.5 py-2.5 text-[11px] font-semibold text-[#334155]">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-3 w-3 rounded-full bg-[#16A34A]" />
-          Available Donor (B+)
+          Available Individual Donor
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-3 w-3 rounded-full bg-[#7C3AED]" />

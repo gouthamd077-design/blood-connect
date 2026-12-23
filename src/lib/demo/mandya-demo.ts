@@ -1,7 +1,7 @@
 import { haversineKm } from "@/lib/domain/blood";
 import type { BloodComponent, BloodGroup, GeoPoint } from "@/lib/types";
 
-export const DEMO_STORAGE_KEY = "bloodconnect_mandya_demo_v1";
+export const DEMO_STORAGE_KEY = "bloodconnect_mandya_demo_v2";
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type DemoRole = "requester" | "donor" | "hospital" | "blood_bank";
@@ -271,6 +271,8 @@ export interface DemoMessageEntry {
 
 export interface DemoBloodRequest {
   id: string;
+  patientName: string;
+  mobileNumber: string;
   state: string;
   district: string;
   city: string;
@@ -342,13 +344,157 @@ function buildGroupInventory(
   };
 }
 
+const MANDYA_HOSP_COORD: GeoPoint = { lat: 12.5218, lng: 76.8951 };
+
+/** Compute a fictional sample coordinate at an exact straight-line distance & bearing from center. */
+function offsetCoord(origin: GeoPoint, distanceKm: number, bearingDeg: number): GeoPoint {
+  const rad = (bearingDeg * Math.PI) / 180;
+  const dLat = (distanceKm / 111.32) * Math.cos(rad);
+  const dLng =
+    (distanceKm / (111.32 * Math.cos((origin.lat * Math.PI) / 180))) *
+    Math.sin(rad);
+  return {
+    lat: Number((origin.lat + dLat).toFixed(5)),
+    lng: Number((origin.lng + dLng).toFixed(5)),
+  };
+}
+
+interface DonorSeedSpec {
+  group: BloodGroup;
+  names: [string, string, string, string];
+  donations: [number, number, number, number];
+  confirmedDaysAgo: [number, number, number, number];
+  /** Slight angle shift per group so markers do not stack when viewing All groups */
+  angleBase: number;
+}
+
+const ALL_GROUP_DONOR_SEEDS: DonorSeedSpec[] = [
+  {
+    group: "A+",
+    names: ["Rahul Gowda", "Kiran Kumar", "Darshan M", "Naveen Kumar"],
+    donations: [5, 3, 4, 2],
+    confirmedDaysAgo: [0, 1, 2, 1],
+    angleBase: 35,
+  },
+  {
+    group: "A-",
+    names: ["Harsha N", "Kavya R", "Pradeep S", "Divya Gowda"],
+    donations: [4, 2, 6, 3],
+    confirmedDaysAgo: [0, 1, 3, 2],
+    angleBase: 75,
+  },
+  {
+    group: "B+",
+    names: ["Rahul K", "Sneha M", "Karthik R", "Ananya S"],
+    donations: [4, 3, 6, 2],
+    confirmedDaysAgo: [1, 2, 3, 1],
+    angleBase: 42,
+  },
+  {
+    group: "B-",
+    names: ["Sandeep K", "Meghana B", "Rakesh M", "Pooja S"],
+    donations: [3, 5, 2, 4],
+    confirmedDaysAgo: [0, 1, 2, 1],
+    angleBase: 115,
+  },
+  {
+    group: "O+",
+    names: ["Abhishek R", "Nandini K", "Varun Gowda", "Shwetha M"],
+    donations: [7, 4, 3, 5],
+    confirmedDaysAgo: [0, 1, 2, 1],
+    angleBase: 155,
+  },
+  {
+    group: "O-",
+    names: ["Chethan S", "Priya R", "Manoj K", "Aishwarya N"],
+    donations: [6, 3, 5, 2],
+    confirmedDaysAgo: [0, 1, 3, 2],
+    angleBase: 195,
+  },
+  {
+    group: "AB+",
+    names: ["Rohit M", "Bhavana S", "Tejas Gowda", "Keerthi R"],
+    donations: [2, 4, 3, 6],
+    confirmedDaysAgo: [0, 1, 2, 1],
+    angleBase: 235,
+  },
+  {
+    group: "AB-",
+    names: ["Yashwanth K", "Lakshmi M", "Surya N", "Rekha S"],
+    donations: [5, 2, 4, 3],
+    confirmedDaysAgo: [0, 1, 3, 2],
+    angleBase: 275,
+  },
+];
+
+function buildMandyaDemoDonors(baseMs: number): DemoDonor[] {
+  const donors: DemoDonor[] = [];
+  const tiers: Array<{
+    distKm: number;
+    locLabel: string;
+    prefRadius: number;
+    bearingOffset: number;
+  }> = [
+    { distKm: 1.5, locLabel: "Mandya City", prefRadius: 10, bearingOffset: 0 },
+    { distKm: 3.9, locLabel: "Mandya outskirts", prefRadius: 15, bearingOffset: 105 },
+    { distKm: 6.1, locLabel: "Holalu area, Mandya", prefRadius: 20, bearingOffset: -18 },
+    { distKm: 16.9, locLabel: "Maddur area", prefRadius: 25, bearingOffset: 24 },
+  ];
+
+  // Put Maddur-area Donor 4 cleanly in the Maddur direction (~60–72 deg NE) so hospital switch makes them closest!
+  let serial = 1;
+  for (const spec of ALL_GROUP_DONOR_SEEDS) {
+    const slug = spec.group.toLowerCase().replace("+", "pos").replace("-", "neg");
+    tiers.forEach((tier, idx) => {
+      // Spread Maddur-area donors neatly around Maddur (bearing 64° ± ~6°)
+      const bearing =
+        idx === 3
+          ? 64 + ((serial % 7) - 3) * 3.5
+          : idx === 2
+            ? 24 + ((serial % 5) - 2) * 14
+            : spec.angleBase + tier.bearingOffset;
+      const distJitter =
+        idx === 0
+          ? 1.5
+          : idx === 1
+            ? 3.85 + ((serial % 3) - 1) * 0.15
+            : idx === 2
+              ? 6.1 + ((serial % 3) - 1) * 0.25
+              : 16.9 + ((serial % 3) - 1) * 0.4;
+      const idSuffix =
+        spec.group === "B+"
+          ? ["rahul", "sneha", "karthik", "ananya"][idx]!
+          : `${slug}_${idx + 1}`;
+      donors.push({
+        id: `demo_donor_${idSuffix}`,
+        name: spec.names[idx]!,
+        locationLabel: tier.locLabel,
+        bloodGroup: spec.group,
+        location: offsetCoord(MANDYA_HOSP_COORD, distJitter, bearing),
+        availability: "available",
+        confirmedAt: daysAgoIso(baseMs, spec.confirmedDaysAgo[idx]!),
+        verifiedDonations: spec.donations[idx]!,
+        phoneVerified: true,
+        demoPhone: `+91 90000 00${String(serial).padStart(2, "0")} (Demo)`,
+        preferredRadiusKm: tier.prefRadius,
+        lastDonationDate: daysAgoIso(baseMs, 115 + idx * 18 + (serial % 12)).slice(0, 10),
+        consentToContact: true,
+        responseStatus: "none",
+      });
+      serial += 1;
+    });
+  }
+  return donors;
+}
+
 /**
- * Generates a fresh Mandya Demo state with timestamps relative to `now`.
+ * Generates a fresh Mandya Demo state with 32 fictional donors (4 for EVERY blood group)
+ * and timestamps relative to `now`.
  * Straight-line Haversine distances from Mandya Demo Hospital (12.5218, 76.8951):
- *  - Rahul K   (12.5322, 76.9041) -> ~1.51 km  (inside 5 km)
- *  - Sneha M   (12.4955, 76.9182) -> ~3.85 km  (inside 5 km)
- *  - Karthik R (12.5675, 76.9245) -> ~6.01 km  (inside 10 km, outside 5 km)
- *  - Ananya S  (12.5845, 77.0372) -> ~16.92 km (inside 25 km, outside 10 km)
+ *  - Donor 1 (Mandya City)       -> ~1.5 km  (inside 5 km)
+ *  - Donor 2 (Mandya outskirts)  -> ~3.7–4.0 km (inside 5 km)
+ *  - Donor 3 (Holalu area)       -> ~5.8–6.4 km (inside 10 km, outside 5 km)
+ *  - Donor 4 (Maddur area)       -> ~16.5–17.3 km (inside 25 km, outside 10 km)
  */
 export function createInitialDemoState(now: Date = new Date()): MandyaDemoState {
   const baseMs = now.getTime();
@@ -362,7 +508,7 @@ export function createInitialDemoState(now: Date = new Date()): MandyaDemoState 
       address: "Hospital Road, Subhash Nagar, Mandya 571401 (Demo)",
       demoPhone: "+91 8232 000 001 (Demo)",
       emergencyPhone: "+91 8232 000 911 (Demo)",
-      location: { lat: 12.5218, lng: 76.8951 },
+      location: MANDYA_HOSP_COORD,
       hasBloodBank: true,
       verificationStatus: "Demo Verified Hospital",
     },
@@ -379,72 +525,7 @@ export function createInitialDemoState(now: Date = new Date()): MandyaDemoState 
     },
   ];
 
-  const donors: DemoDonor[] = [
-    {
-      id: "demo_donor_rahul",
-      name: "Rahul K",
-      locationLabel: "Mandya City",
-      bloodGroup: "B+",
-      location: { lat: 12.5322, lng: 76.9041 },
-      availability: "available",
-      confirmedAt: daysAgoIso(baseMs, 1),
-      verifiedDonations: 4,
-      phoneVerified: true,
-      demoPhone: "+91 90000 11001 (Demo)",
-      preferredRadiusKm: 10,
-      lastDonationDate: daysAgoIso(baseMs, 120).slice(0, 10),
-      consentToContact: true,
-      responseStatus: "none",
-    },
-    {
-      id: "demo_donor_sneha",
-      name: "Sneha M",
-      locationLabel: "Mandya outskirts",
-      bloodGroup: "B+",
-      location: { lat: 12.4955, lng: 76.9182 },
-      availability: "available",
-      confirmedAt: daysAgoIso(baseMs, 2),
-      verifiedDonations: 3,
-      phoneVerified: true,
-      demoPhone: "+91 90000 11002 (Demo)",
-      preferredRadiusKm: 15,
-      lastDonationDate: daysAgoIso(baseMs, 150).slice(0, 10),
-      consentToContact: true,
-      responseStatus: "none",
-    },
-    {
-      id: "demo_donor_karthik",
-      name: "Karthik R",
-      locationLabel: "Holalu area, Mandya",
-      bloodGroup: "B+",
-      location: { lat: 12.5675, lng: 76.9245 },
-      availability: "available",
-      confirmedAt: daysAgoIso(baseMs, 3),
-      verifiedDonations: 6,
-      phoneVerified: true,
-      demoPhone: "+91 90000 11003 (Demo)",
-      preferredRadiusKm: 20,
-      lastDonationDate: daysAgoIso(baseMs, 140).slice(0, 10),
-      consentToContact: true,
-      responseStatus: "none",
-    },
-    {
-      id: "demo_donor_ananya",
-      name: "Ananya S",
-      locationLabel: "Maddur area",
-      bloodGroup: "B+",
-      location: { lat: 12.5845, lng: 77.0372 },
-      availability: "available",
-      confirmedAt: daysAgoIso(baseMs, 1),
-      verifiedDonations: 2,
-      phoneVerified: true,
-      demoPhone: "+91 90000 11004 (Demo)",
-      preferredRadiusKm: 25,
-      lastDonationDate: daysAgoIso(baseMs, 165).slice(0, 10),
-      consentToContact: true,
-      responseStatus: "none",
-    },
-  ];
+  const donors: DemoDonor[] = buildMandyaDemoDonors(baseMs);
 
   const bloodBanks: DemoBloodBank[] = [
     {
@@ -567,16 +648,18 @@ export function createInitialDemoState(now: Date = new Date()): MandyaDemoState 
     initializedAt: now.toISOString(),
     clockOffsetDays: 0,
     activeRole: "requester",
-    activeDonorId: "demo_donor_rahul",
-    radiusKm: 5,
+    activeDonorId: "demo_donor_apos_1",
+    radiusKm: 25,
     activeStep: 6,
     request: {
       id: "DEMO-REQ-MANDYA-01",
+      patientName: "Demo Patient",
+      mobileNumber: "+91 90000 00000 (Demo)",
       state: "Karnataka",
       district: "Mandya",
       city: "Mandya",
       hospitalId: "demo_hosp_mandya",
-      bloodGroup: "B+",
+      bloodGroup: "A+",
       bloodGroupUnknown: false,
       component: "prbc",
       units: 2,
@@ -604,12 +687,12 @@ export function getDemoNowMs(state: Pick<MandyaDemoState, "clockOffsetDays">, re
   return realNowMs + state.clockOffsetDays * 24 * 60 * 60 * 1000;
 }
 
-/** Donor is active only if available, not recently donated, and confirmed within 7 days. */
+/** Donor is active only if available, not recently donated, and confirmed less than 7 days ago. */
 export function isDemoDonorActive(donor: DemoDonor, demoNowMs: number): boolean {
   if (donor.availability !== "available") return false;
   const confirmedMs = new Date(donor.confirmedAt).getTime();
   if (!Number.isFinite(confirmedMs)) return false;
-  return demoNowMs - confirmedMs <= SEVEN_DAYS_MS;
+  return demoNowMs - confirmedMs < SEVEN_DAYS_MS;
 }
 
 export function getDemoDonorInactiveReason(
@@ -619,8 +702,8 @@ export function getDemoDonorInactiveReason(
   if (donor.availability === "unavailable") return "Marked currently unavailable";
   if (donor.availability === "recently_donated") return "Recently donated (temporary deferral)";
   const confirmedMs = new Date(donor.confirmedAt).getTime();
-  if (!Number.isFinite(confirmedMs) || demoNowMs - confirmedMs > SEVEN_DAYS_MS) {
-    return "Availability unconfirmed (> 7 days)";
+  if (!Number.isFinite(confirmedMs) || demoNowMs - confirmedMs >= SEVEN_DAYS_MS) {
+    return "Availability unconfirmed (7+ days)";
   }
   return null;
 }
@@ -637,9 +720,15 @@ export function getDonorsWithDistances(
   hospital: DemoHospital,
   radiusKm: number,
   demoNowMs: number,
-  options?: { includeAcceptedOutsideRadius?: boolean }
+  options?: {
+    bloodGroup?: BloodGroup | null;
+    includeAcceptedOutsideRadius?: boolean;
+  }
 ): DemoDonorWithDistance[] {
   return donors
+    .filter((donor) =>
+      options?.bloodGroup ? donor.bloodGroup === options.bloodGroup : true
+    )
     .map((donor) => {
       const distanceKm = Number(haversineKm(hospital.location, donor.location).toFixed(1));
       const active = isDemoDonorActive(donor, demoNowMs);

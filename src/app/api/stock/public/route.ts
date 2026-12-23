@@ -6,11 +6,11 @@ import {
 } from "@/lib/db/ogd-directory";
 import {
   MANDYA_CENTER,
+  decodeBloodGroupParam,
   findDistrictByName,
   findPlaceByName,
   getNextExpandingRadius,
   isWithinKarnataka,
-  normalizeBloodGroup,
 } from "@/lib/domain/blood";
 import {
   countAvailableCompatibleDonors,
@@ -70,7 +70,7 @@ export async function GET(request: Request) {
     groupParam &&
     groupParam.toLowerCase() !== "all groups" &&
     groupParam.toLowerCase() !== "all"
-      ? normalizeBloodGroup(groupParam)
+      ? decodeBloodGroupParam(groupParam)
       : null;
 
   let origin = MANDYA_CENTER;

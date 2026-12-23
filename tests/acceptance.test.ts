@@ -8,7 +8,14 @@ import {
   isDonorEligibleForRequest,
   sanitizeResponseForViewer,
 } from "../src/lib/domain/matching";
-import { MANDYA_CENTER, findPlaceByName, isComponentCompatible, isWithinKarnataka } from "../src/lib/domain/blood";
+import {
+  BLOOD_GROUPS,
+  MANDYA_CENTER,
+  decodeBloodGroupParam,
+  findPlaceByName,
+  isComponentCompatible,
+  isWithinKarnataka,
+} from "../src/lib/domain/blood";
 import { evaluatePreCheck } from "../src/lib/domain/eligibility";
 import { generateCertificatePdf } from "../src/lib/services/certificate-pdf";
 import { runMatchingForRequest, runScheduledEscalationAndExpiry } from "../src/lib/services/matching-service";
@@ -590,47 +597,79 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     assert.equal(afterFulfilled.sharedContactEmail, undefined);
   });
 
-  it("13. Mandya Demo: Haversine radius filtering gives 2 / 3 / 4 donors and hospital switch recalculates", () => {
+  it("13. Mandya Demo: 32 donors across all 8 blood groups give exact 2 / 3 / 4 at 5 / 10 / 25 km", () => {
     const now = new Date();
     const state = createInitialDemoState(now);
     const mandyaHosp = state.hospitals[0]!;
     const maddurHosp = state.hospitals[1]!;
     const demoNow = getDemoNowMs(state, now.getTime());
 
-    assert.equal(state.donors.length, 4);
+    assert.equal(state.donors.length, 32);
     assert.equal(state.bloodBanks.length, 3);
     assert.equal(state.hospitals.length, 2);
     assert.equal(state.camps.length, 2);
 
-    const r5 = getDonorsWithDistances(state.donors, mandyaHosp, 5, demoNow);
+    // Every single blood group MUST return 2 / 3 / 4 individual donors at 5 / 10 / 25 km
+    for (const bg of BLOOD_GROUPS) {
+      const r5 = getDonorsWithDistances(state.donors, mandyaHosp, 5, demoNow, {
+        bloodGroup: bg,
+      });
+      const r10 = getDonorsWithDistances(state.donors, mandyaHosp, 10, demoNow, {
+        bloodGroup: bg,
+      });
+      const r25 = getDonorsWithDistances(state.donors, mandyaHosp, 25, demoNow, {
+        bloodGroup: bg,
+      });
+      assert.equal(r5.length, 2, `Expected 2 donors at 5 km for ${bg}`);
+      assert.equal(r10.length, 3, `Expected 3 donors at 10 km for ${bg}`);
+      assert.equal(r25.length, 4, `Expected 4 donors at 25 km for ${bg}`);
+      assert.ok(r5[0]!.distanceKm <= 2, `Donor 1 for ${bg} should be <= 2 km`);
+      assert.ok(
+        r5[1]!.distanceKm >= 2 && r5[1]!.distanceKm <= 5,
+        `Donor 2 for ${bg} should be 2-5 km`
+      );
+      assert.ok(
+        r10[2]!.distanceKm > 5 && r10[2]!.distanceKm <= 10,
+        `Donor 3 for ${bg} should be 5-10 km`
+      );
+      assert.ok(
+        r25[3]!.distanceKm > 10 && r25[3]!.distanceKm <= 25,
+        `Donor 4 for ${bg} should be 10-25 km`
+      );
+    }
+
+    // Verify exact A+ requested donor names
+    const aPos25 = getDonorsWithDistances(state.donors, mandyaHosp, 25, demoNow, {
+      bloodGroup: "A+",
+    });
     assert.deepEqual(
-      r5.map((d) => d.donor.name),
+      aPos25.map((d) => d.donor.name),
+      ["Rahul Gowda", "Kiran Kumar", "Darshan M", "Naveen Kumar"]
+    );
+
+    // Reducing back to 5 km immediately removes Donor 3 & Donor 4
+    const bPosBackTo5 = getDonorsWithDistances(state.donors, mandyaHosp, 5, demoNow, {
+      bloodGroup: "B+",
+    });
+    assert.deepEqual(
+      bPosBackTo5.map((d) => d.donor.name),
       ["Rahul K", "Sneha M"]
     );
-    assert.ok(r5[0]!.distanceKm > 1 && r5[0]!.distanceKm < 2);
-    assert.ok(r5[1]!.distanceKm > 3 && r5[1]!.distanceKm < 5);
 
-    const r10 = getDonorsWithDistances(state.donors, mandyaHosp, 10, demoNow);
-    assert.deepEqual(
-      r10.map((d) => d.donor.name),
-      ["Rahul K", "Sneha M", "Karthik R"]
-    );
-    assert.ok(r10[2]!.distanceKm > 5 && r10[2]!.distanceKm <= 10);
-
-    const r25 = getDonorsWithDistances(state.donors, mandyaHosp, 25, demoNow);
-    assert.deepEqual(
-      r25.map((d) => d.donor.name),
-      ["Rahul K", "Sneha M", "Karthik R", "Ananya S"]
-    );
-    assert.ok(r25[3]!.distanceKm > 10 && r25[3]!.distanceKm <= 25);
-
-    // Reducing back to 5 km immediately removes Karthik R & Ananya S
-    const backTo5 = getDonorsWithDistances(state.donors, mandyaHosp, 5, demoNow);
-    assert.equal(backTo5.length, 2);
-
-    // Switching center hospital to Maddur makes Ananya S closest
-    const fromMaddur = getDonorsWithDistances(state.donors, maddurHosp, 25, demoNow);
+    // Switching center hospital to Maddur makes the Maddur-area donor (Ananya S) closest for B+
+    const fromMaddur = getDonorsWithDistances(state.donors, maddurHosp, 25, demoNow, {
+      bloodGroup: "B+",
+    });
     assert.equal(fromMaddur[0]!.donor.name, "Ananya S");
+
+    // Verify + symbol URL decoding fix
+    assert.equal(decodeBloodGroupParam("A "), "A+");
+    assert.equal(decodeBloodGroupParam("O "), "O+");
+    assert.equal(decodeBloodGroupParam("AB "), "AB+");
+    assert.equal(decodeBloodGroupParam("B+"), "B+");
+    assert.equal(decodeBloodGroupParam("A-"), "A-");
+    assert.equal(decodeBloodGroupParam("A−"), "A-");
+    assert.equal(decodeBloodGroupParam("A"), null);
 
     // Blood banks filter dynamically too
     assert.equal(getBloodBanksWithinRadius(state.bloodBanks, mandyaHosp, 5).length, 2);
@@ -642,22 +681,26 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     const state = createInitialDemoState(now);
     const mandyaHosp = state.hospitals[0]!;
 
-    // Advance demo clock by 7 days -> all donors confirmed 1–3 days ago are now > 7 days old!
+    // Advance demo clock by exactly 7 days -> all unconfirmed donors (0–3 days ago) expire!
     state.clockOffsetDays = 7;
     const after7Ms = getDemoNowMs(state, now.getTime());
-    const after7 = getDonorsWithDistances(state.donors, mandyaHosp, 25, after7Ms);
+    const after7 = getDonorsWithDistances(state.donors, mandyaHosp, 25, after7Ms, {
+      bloodGroup: "A+",
+    });
     assert.equal(after7.length, 0);
 
-    // Reconfirm Rahul K -> Rahul K reappears immediately
+    // Reconfirm Rahul Gowda -> Rahul Gowda reappears immediately
     state.donors = state.donors.map((d) =>
-      d.id === "demo_donor_rahul"
+      d.id === "demo_donor_apos_1"
         ? { ...d, confirmedAt: new Date(after7Ms).toISOString(), availability: "available" }
         : d
     );
-    const afterConfirm = getDonorsWithDistances(state.donors, mandyaHosp, 25, after7Ms);
+    const afterConfirm = getDonorsWithDistances(state.donors, mandyaHosp, 25, after7Ms, {
+      bloodGroup: "A+",
+    });
     assert.deepEqual(
       afterConfirm.map((d) => d.donor.name),
-      ["Rahul K"]
+      ["Rahul Gowda"]
     );
 
     // Verify all 6 simple component cards exist with full names

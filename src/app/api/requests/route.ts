@@ -72,7 +72,9 @@ export async function GET() {
           : undefined,
         counts: {
           invited: responses.length,
-          accepted: responses.filter((r) => r.status === "accepted").length,
+          accepted: responses.filter(
+            (r) => r.status === "accepted" || r.status === "on_the_way"
+          ).length,
           declined: responses.filter((r) => r.status === "declined").length,
         },
       };
