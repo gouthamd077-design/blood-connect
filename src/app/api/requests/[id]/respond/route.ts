@@ -71,6 +71,7 @@ export async function POST(
   }
 
   const nowIso = new Date().toISOString();
+  const wasAccepted = existing.status === "accepted";
   existing.status = parsed.data.decision;
   existing.respondedAt = nowIso;
   existing.notes = parsed.data.notes;
@@ -94,12 +95,31 @@ export async function POST(
       createdAt: nowIso,
     });
   } else {
-    // Private decline — no contact details stored or exposed
+    // Private decline or withdrawal — immediately remove shared contact details
     existing.consentToShareContact = false;
     delete existing.sharedContactPhone;
     delete existing.sharedContactEmail;
   }
 
   await store.saveDonorResponse(existing);
+
+  // If an accepted donor withdrew and accepted responses are now insufficient,
+  // resume donor matching so the hospital never gets stuck short of units.
+  if (wasAccepted && parsed.data.decision === "declined") {
+    const allResponses = await store.listResponsesForRequest(bloodReq.id);
+    const acceptedCount = allResponses.filter((r) => r.status === "accepted").length;
+    if (acceptedCount < bloodReq.unitsRequested) {
+      if (bloodReq.status === "in_progress") {
+        bloodReq.status = "matching";
+        bloodReq.updatedAt = nowIso;
+        await store.saveBloodRequest(bloodReq);
+      }
+      const { runMatchingForRequest } = await import(
+        "@/lib/services/matching-service"
+      );
+      await runMatchingForRequest(bloodReq);
+    }
+  }
+
   return NextResponse.json({ ok: true, response: existing });
 }

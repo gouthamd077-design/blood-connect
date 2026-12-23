@@ -106,14 +106,20 @@ export function requestStatusToBadge(status: string): {
   label: string;
 } {
   switch (status) {
+    case "pending_hospital_verification":
+      return { variant: "pending", label: "Pending Hospital Verification" };
+    case "needs_info":
+      return { variant: "urgent", label: "More Info Requested" };
+    case "rejected":
+      return { variant: "unavailable", label: "Rejected by Hospital" };
     case "pending_review":
-      return { variant: "pending", label: "Review pending" };
+      return { variant: "pending", label: "Duplicate Review" };
     case "matching":
-      return { variant: "matching", label: "Matching donors" };
+      return { variant: "matching", label: "Searching Donors" };
     case "in_progress":
-      return { variant: "pending", label: "In progress" };
+      return { variant: "pending", label: "Donor Accepted / In Progress" };
     case "fulfilled":
-      return { variant: "verified", label: "Fulfilled" };
+      return { variant: "verified", label: "Donation Completed" };
     case "cancelled":
       return { variant: "unavailable", label: "Cancelled" };
     case "expired":

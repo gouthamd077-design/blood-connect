@@ -3,6 +3,7 @@ import {
   computeNextEscalationStage,
   isDonorEligibleForRequest,
 } from "../domain/matching";
+import { getBloodComponentLabel } from "../domain/blood";
 import { randomId } from "../security/password";
 import type { BloodRequest } from "../types";
 
@@ -93,13 +94,17 @@ export async function runMatchingForRequest(
 
     if (created) {
       newlyInvitedCount += 1;
+      const compLabel = getBloodComponentLabel(
+        request.bloodComponent,
+        request.bloodComponentOther
+      );
       await store.createNotificationIfAbsent({
         id: randomId("notif", 8),
         userUid: donor.uid,
         eventKey: `invite:${request.id}:${donor.uid}`,
         type: "donor_invitation",
-        title: `Blood request invitation (${request.bloodGroup})`,
-        body: `${request.hospitalName} needs ${request.unitsRequested} unit(s) of ${request.bloodGroup} (${request.urgency}). Respond to accept or decline privately.`,
+        title: `Verified request: ${request.bloodGroup} ${compLabel}`,
+        body: `${request.hospitalName} (hospital verified) needs ${request.unitsRequested} unit(s) of ${request.bloodGroup} ${compLabel} (${request.urgency}). Respond to accept or decline privately.`,
         relatedRequestId: request.id,
         link: "/dashboard/donor",
         read: false,

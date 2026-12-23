@@ -1,5 +1,5 @@
 import type { BloodRequest, DonorProfile, DonorResponse } from "../types";
-import { haversineKm, isRbcCompatible } from "./blood";
+import { haversineKm, isComponentCompatible } from "./blood";
 import { getEscalationTimings } from "../env";
 
 export const PILOT_AVAILABILITY_TTL_HOURS = 24;
@@ -45,7 +45,14 @@ export function isDonorEligibleForRequest(
   if (!donor.notificationOptIn) {
     return { eligible: false, distanceKm, reason: "opted_out" };
   }
-  if (!isRbcCompatible(donor.bloodGroup, request.bloodGroup)) {
+  if (request.bloodGroupUnknown) {
+    return { eligible: false, distanceKm, reason: "blood_group_unconfirmed" };
+  }
+  const component = request.bloodComponent ?? "prbc";
+  if (component === "other" || component === "not_sure") {
+    return { eligible: false, distanceKm, reason: "component_unconfirmed" };
+  }
+  if (!isComponentCompatible(donor.bloodGroup, request.bloodGroup, component)) {
     return { eligible: false, distanceKm, reason: "incompatible_blood_group" };
   }
   if (donor.screeningStatus === "possible_temporary_deferral") {
@@ -86,16 +93,33 @@ export function computeNextEscalationStage(
   }
 
   const timings = getEscalationTimings();
+  const stage2Minutes =
+    typeof request.customStage2Minutes === "number" && request.customStage2Minutes > 0
+      ? request.customStage2Minutes
+      : request.urgency === "critical" || request.urgency === "emergency"
+        ? Math.max(2, Math.min(timings.stage2Minutes, 5))
+        : request.urgency === "scheduled" || request.urgency === "routine"
+          ? Math.max(timings.stage2Minutes, 15)
+          : timings.stage2Minutes;
+  const stage3Minutes =
+    typeof request.customStage3Minutes === "number" &&
+    request.customStage3Minutes > stage2Minutes
+      ? request.customStage3Minutes
+      : request.urgency === "critical" || request.urgency === "emergency"
+        ? Math.max(stage2Minutes + 2, Math.min(timings.stage3Minutes, 10))
+        : request.urgency === "scheduled" || request.urgency === "routine"
+          ? Math.max(timings.stage3Minutes, 30)
+          : timings.stage3Minutes;
   const startedAt = new Date(request.matchingStartedAt).getTime();
   const elapsedMin = (now.getTime() - startedAt) / (1000 * 60);
 
   let targetStage: 1 | 2 | 3 = 1;
   let targetRadius = 5;
 
-  if (elapsedMin >= timings.stage3Minutes) {
+  if (elapsedMin >= stage3Minutes) {
     targetStage = 3;
     targetRadius = 25;
-  } else if (elapsedMin >= timings.stage2Minutes) {
+  } else if (elapsedMin >= stage2Minutes) {
     targetStage = 2;
     targetRadius = 10;
   }

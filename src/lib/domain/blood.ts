@@ -1,4 +1,4 @@
-import type { BloodGroup, GeoPoint } from "../types";
+import type { BloodComponent, BloodGroup, GeoPoint } from "../types";
 
 export const BLOOD_GROUPS: BloodGroup[] = [
   "A+",
@@ -48,6 +48,143 @@ export function isRbcCompatible(
   recipientGroup: BloodGroup
 ): boolean {
   return RBC_COMPATIBLE_DONORS[recipientGroup].includes(donorGroup);
+}
+
+/**
+ * Standard ABO plasma compatibility reference (REVERSE of RBC compatibility).
+ * AB plasma is universally compatible for ABO; O plasma is restricted to O recipients.
+ * Final compatibility and RhD policy MUST always be confirmed by the hospital blood centre.
+ */
+export const PLASMA_COMPATIBLE_DONORS: Record<BloodGroup, BloodGroup[]> = {
+  "O-": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"],
+  "O+": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"],
+  "A-": ["A-", "A+", "AB-", "AB+"],
+  "A+": ["A-", "A+", "AB-", "AB+"],
+  "B-": ["B-", "B+", "AB-", "AB+"],
+  "B+": ["B-", "B+", "AB-", "AB+"],
+  "AB-": ["AB-", "AB+"],
+  "AB+": ["AB-", "AB+"],
+};
+
+export interface BloodComponentMeta {
+  id: BloodComponent;
+  label: string;
+  shortLabel: string;
+  description: string;
+  compatibilityRule: string;
+  storageNote: string;
+  fluidColor: string;
+  fluidSoftBg: string;
+  requiresHospitalConfirmation?: boolean;
+}
+
+export const BLOOD_COMPONENTS: BloodComponentMeta[] = [
+  {
+    id: "whole_blood",
+    label: "Whole Blood",
+    shortLabel: "Whole Blood",
+    description: "Unseparated donated blood containing red cells, plasma, and platelets.",
+    compatibilityRule: "ABO & RhD group-specific preferred (hospital crossmatch required).",
+    storageNote: "2–6 °C",
+    fluidColor: "#C8102E",
+    fluidSoftBg: "#FFF1F2",
+  },
+  {
+    id: "prbc",
+    label: "Packed Red Blood Cells (PRBC)",
+    shortLabel: "PRBC",
+    description: "Concentrated red cells used for anaemia, surgery, and trauma blood loss.",
+    compatibilityRule: "RBC ABO/Rh compatibility (O− universal PRBC donor in emergencies).",
+    storageNote: "2–6 °C",
+    fluidColor: "#9F1239",
+    fluidSoftBg: "#FFE4E6",
+  },
+  {
+    id: "platelets",
+    label: "Platelets",
+    shortLabel: "Platelets",
+    description: "Used for clotting support during dengue, chemotherapy, or severe bleeding.",
+    compatibilityRule: "ABO-compatible plasma / platelet apheresis rules; hospital confirms.",
+    storageNote: "20–24 °C (agitated)",
+    fluidColor: "#D97706",
+    fluidSoftBg: "#FEF3C7",
+  },
+  {
+    id: "ffp",
+    label: "Fresh Frozen Plasma (FFP)",
+    shortLabel: "FFP",
+    description: "Plasma rich in clotting factors for liver disease, burns, or coagulation disorders.",
+    compatibilityRule: "Reverse ABO plasma compatibility (AB universal plasma donor).",
+    storageNote: "≤ −18 °C",
+    fluidColor: "#CA8A04",
+    fluidSoftBg: "#FEF9C3",
+  },
+  {
+    id: "cryoprecipitate",
+    label: "Cryoprecipitate",
+    shortLabel: "Cryo",
+    description: "Concentrated fibrinogen and clotting factors for specific bleeding emergencies.",
+    compatibilityRule: "Plasma ABO rules apply where applicable; hospital blood centre confirms.",
+    storageNote: "≤ −18 °C",
+    fluidColor: "#EA580C",
+    fluidSoftBg: "#FFEDD5",
+  },
+  {
+    id: "other",
+    label: "Other — Specify",
+    shortLabel: "Other",
+    description: "Specialized blood product (e.g., washed RBCs, granulocytes, irradiated unit).",
+    compatibilityRule: "Hospital blood centre must specify exact product & matching rules.",
+    storageNote: "Per product",
+    fluidColor: "#475569",
+    fluidSoftBg: "#F1F5F9",
+    requiresHospitalConfirmation: true,
+  },
+  {
+    id: "not_sure",
+    label: "Not Sure — Hospital to Confirm",
+    shortLabel: "Hospital to confirm",
+    description: "Select this when unsure of the exact component on the prescription.",
+    compatibilityRule: "Matching pauses until the hospital confirms component & blood group.",
+    storageNote: "TBD by hospital",
+    fluidColor: "#64748B",
+    fluidSoftBg: "#F8FAFC",
+    requiresHospitalConfirmation: true,
+  },
+];
+
+export function getBloodComponentLabel(component?: BloodComponent | null, other?: string): string {
+  if (!component) return "Whole Blood";
+  if (component === "other" && other?.trim()) return other.trim();
+  return BLOOD_COMPONENTS.find((c) => c.id === component)?.label ?? component;
+}
+
+/**
+ * Component-aware preliminary donor compatibility check.
+ * NEVER uses RBC logic for FFP/cryoprecipitate/platelets or auto-matches unconfirmed products.
+ * Final compatibility and crossmatching ALWAYS happen at the hospital blood centre.
+ */
+export function isComponentCompatible(
+  donorGroup: BloodGroup,
+  recipientGroup: BloodGroup,
+  component: BloodComponent = "prbc"
+): boolean {
+  switch (component) {
+    case "prbc":
+      return isRbcCompatible(donorGroup, recipientGroup);
+    case "whole_blood":
+      // Whole blood contains both RBCs and plasma — strict ABO & RhD match preferred
+      return donorGroup === recipientGroup;
+    case "ffp":
+    case "cryoprecipitate":
+      return PLASMA_COMPATIBLE_DONORS[recipientGroup].includes(donorGroup);
+    case "platelets":
+      // Preliminary ABO plasma-compatible screen; hospital confirms exact apheresis/RDP policy
+      return PLASMA_COMPATIBLE_DONORS[recipientGroup].includes(donorGroup);
+    case "other":
+    case "not_sure":
+      return false;
+  }
 }
 
 /** Mandya, Karnataka pilot centre coordinates */

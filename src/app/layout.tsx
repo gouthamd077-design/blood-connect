@@ -1,12 +1,13 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Noto_Sans_Kannada } from "next/font/google";
+import { Plus_Jakarta_Sans, Noto_Sans_Kannada } from "next/font/google";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { getBackendMode } from "@/lib/env";
 import "./globals.css";
 
-const inter = Inter({
+const plusJakarta = Plus_Jakarta_Sans({
   variable: "--font-inter",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
   display: "swap",
 });
 
@@ -19,11 +20,11 @@ const notoKannada = Noto_Sans_Kannada({
 
 export const metadata: Metadata = {
   title: {
-    default: "BloodConnect — Mandya, Karnataka",
+    default: "BloodConnect — One Drop. One Connection. One Life Saved.",
     template: "%s | BloodConnect",
   },
   description:
-    "One place for families to request blood, follow donor responses, and check when nearby centres in Mandya last reported stock.",
+    "BloodConnect connects patients with nearby blood donors, hospitals and blood banks through hospital-verified requests and an expanding-radius search system (5 km → 10 km → 25 km).",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
@@ -33,7 +34,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#BE2142",
+  themeColor: "#C8102E",
   width: "device-width",
   initialScale: 1,
 };
@@ -48,9 +49,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${notoKannada.variable} h-full`}
+      className={`${plusJakarta.variable} ${notoKannada.variable} h-full`}
     >
-      <body className="flex min-h-full flex-col bg-[#F7F5F2] text-[#19283E] antialiased">
+      <body className="flex min-h-full flex-col bg-[#F8F9FC] text-[#172033] antialiased">
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>

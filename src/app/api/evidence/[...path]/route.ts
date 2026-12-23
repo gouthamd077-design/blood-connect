@@ -35,7 +35,8 @@ export async function GET(
     isVerifiedClinicalStaff = Boolean(
       inst &&
         inst.verificationStatus === "verified" &&
-        inst.clinicalPermissionsGranted
+        (blobPath.startsWith("evidence/requests/") ||
+          inst.clinicalPermissionsGranted)
     );
   }
 

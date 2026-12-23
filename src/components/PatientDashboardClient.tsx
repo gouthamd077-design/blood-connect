@@ -11,6 +11,7 @@ import {
   Plus,
 } from "lucide-react";
 import {
+  BLOOD_COMPONENTS,
   BLOOD_GROUPS,
   KARNATAKA_DISTRICTS,
   KARNATAKA_VIEWPORT,
@@ -19,7 +20,7 @@ import {
   findPlaceByName,
   formatBloodGroup,
 } from "@/lib/domain/blood";
-import type { BloodRequest, GeoPoint } from "@/lib/types";
+import type { BloodComponent, BloodRequest, GeoPoint } from "@/lib/types";
 import { MandyaMap } from "./MandyaMap";
 import { StatusBadge, requestStatusToBadge } from "./StatusBadge";
 import { formatDateOnly, formatRelativeTime } from "@/lib/format";
@@ -52,9 +53,11 @@ export function PatientDashboardClient({
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const [requesterName, setRequesterName] = useState(defaultName);
+  const [patientName, setPatientName] = useState("");
   const [contactPhone, setContactPhone] = useState("+91 ");
   const [hospitalInstitutionId, setHospitalInstitutionId] = useState("");
   const [hospitalName, setHospitalName] = useState("");
+  const [hospitalReferenceId, setHospitalReferenceId] = useState("");
   const [locality, setLocality] = useState("");
   const [pin, setPin] = useState<GeoPoint | null>(null);
   const [pinSource, setPinSource] = useState<"none" | "hospital" | "preset" | "manual">("none");
@@ -62,12 +65,20 @@ export function PatientDashboardClient({
   const [latInput, setLatInput] = useState("");
   const [lngInput, setLngInput] = useState("");
   const [bloodGroup, setBloodGroup] = useState("");
+  const [bloodComponent, setBloodComponent] = useState<BloodComponent>("whole_blood");
+  const [bloodComponentOther, setBloodComponentOther] = useState("");
   const [unitsRequested, setUnitsRequested] = useState(1);
   const [neededByDate, setNeededByDate] = useState(todayStr);
-  const [urgency, setUrgency] = useState<"routine" | "urgent" | "emergency">(
+  const [neededByTime, setNeededByTime] = useState("");
+  const [urgency, setUrgency] = useState<"critical" | "urgent" | "scheduled">(
     "urgent"
   );
   const [notes, setNotes] = useState("");
+  const [docFile, setDocFile] = useState<{
+    name: string;
+    mimeType: string;
+    base64: string;
+  } | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(() =>
     `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
   );
@@ -225,7 +236,11 @@ export function PatientDashboardClient({
     }
 
     if (!bloodGroup) {
-      setError("Select the required blood group.");
+      setError("Select the required blood group or choose Unknown / Hospital to Confirm.");
+      return;
+    }
+    if (bloodComponent === "other" && !bloodComponentOther.trim()) {
+      setError("Specify the required blood component.");
       return;
     }
 
@@ -258,17 +273,26 @@ export function PatientDashboardClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           requesterName,
+          patientName: patientName.trim() || undefined,
           contactPhone,
           hospitalName,
           hospitalInstitutionId: hospitalInstitutionId || undefined,
+          hospitalReferenceId: hospitalReferenceId.trim() || undefined,
           locality: trimmedLocality,
           lat: resolvedPin.lat,
           lng: resolvedPin.lng,
-          bloodGroup,
+          bloodGroup: bloodGroup === "UNKNOWN" ? undefined : bloodGroup,
+          bloodGroupUnknown: bloodGroup === "UNKNOWN",
+          bloodComponent,
+          bloodComponentOther: bloodComponentOther.trim() || undefined,
           unitsRequested: Number(unitsRequested),
           neededByDate,
+          neededByTime: neededByTime || undefined,
           urgency,
           notes: notes || undefined,
+          supportingDocFileName: docFile?.name,
+          supportingDocBase64: docFile?.base64,
+          supportingDocMimeType: docFile?.mimeType,
           idempotencyKey,
           requestDuplicateReview,
         }),
@@ -314,6 +338,8 @@ export function PatientDashboardClient({
 
   const activeRequests = requests.filter(
     (r) =>
+      r.status === "pending_hospital_verification" ||
+      r.status === "needs_info" ||
       r.status === "pending_review" ||
       r.status === "matching" ||
       r.status === "in_progress"
@@ -321,9 +347,34 @@ export function PatientDashboardClient({
   const historyRequests = requests.filter(
     (r) =>
       r.status === "fulfilled" ||
+      r.status === "rejected" ||
       r.status === "cancelled" ||
       r.status === "expired"
   );
+
+  function handleDocUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) {
+      setDocFile(null);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Supporting medical document must be under 5 MB.");
+      e.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const base64 = result.includes(",") ? result.split(",")[1]! : result;
+      setDocFile({
+        name: file.name,
+        mimeType: file.type || "application/octet-stream",
+        base64,
+      });
+    };
+    reader.readAsDataURL(file);
+  }
 
   return (
     <div className="space-y-8">
@@ -356,8 +407,9 @@ export function PatientDashboardClient({
               Create a tracked request
             </h2>
             <p className="mt-1 text-[14px] text-[#526074]">
-              Validated on the server and checked for suspected duplicates
-              before matching begins at 5 km.
+              Every request begins as <strong>Pending Hospital Verification</strong>.
+              Donor matching and alerts start at 5 km only after the hospital
+              confirms the blood group, component, units, and urgency.
             </p>
           </div>
 
@@ -368,10 +420,23 @@ export function PatientDashboardClient({
             }}
             className="space-y-5"
           >
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label htmlFor="req-patient-name" className="mb-1.5 block text-[14px] font-semibold">
+                  Patient name
+                </label>
+                <input
+                  id="req-patient-name"
+                  required
+                  value={patientName}
+                  onChange={(e) => setPatientName(e.target.value)}
+                  className="bc-input"
+                  placeholder="Patient full name (kept private)"
+                />
+              </div>
               <div>
                 <label htmlFor="req-name" className="mb-1.5 block text-[14px] font-semibold">
-                  Requester name
+                  Requester / family name
                 </label>
                 <input
                   id="req-name"
@@ -397,10 +462,75 @@ export function PatientDashboardClient({
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-2.5">
+              <label htmlFor="req-component" className="block text-[14px] font-semibold text-[#172033]">
+                Required Blood Component <span className="text-[#C8102E]">*</span>
+              </label>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {BLOOD_COMPONENTS.map((comp) => {
+                  const selected = bloodComponent === comp.id;
+                  return (
+                    <button
+                      key={comp.id}
+                      type="button"
+                      onClick={() => setBloodComponent(comp.id)}
+                      className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                        selected
+                          ? "border-[#C8102E] bg-[#FFF1F2] shadow-sm"
+                          : "border-[#E5E0D8] bg-white hover:border-[#C8102E]/60"
+                      }`}
+                    >
+                      <span
+                        className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-extrabold text-white"
+                        style={{ backgroundColor: comp.fluidColor }}
+                        aria-hidden="true"
+                      >
+                        {comp.shortLabel.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-bold text-[#172033] leading-snug">
+                          {comp.shortLabel}
+                        </span>
+                        <span className="block text-[11px] text-[#526074] leading-tight mt-0.5">
+                          {comp.storageNote}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <select
+                id="req-component"
+                value={bloodComponent}
+                onChange={(e) => setBloodComponent(e.target.value as BloodComponent)}
+                className="bc-input sr-only"
+                aria-label="Required Blood Component"
+              >
+                {BLOOD_COMPONENTS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[12px] text-[#526074]">
+                {BLOOD_COMPONENTS.find((c) => c.id === bloodComponent)?.compatibilityRule}
+              </p>
+              {bloodComponent === "other" && (
+                <input
+                  type="text"
+                  required
+                  value={bloodComponentOther}
+                  onChange={(e) => setBloodComponentOther(e.target.value)}
+                  placeholder="Specify blood component (e.g. Washed RBCs, Irradiated PRBC)"
+                  className="bc-input"
+                />
+              )}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label htmlFor="req-bg" className="mb-1.5 block text-[14px] font-semibold">
-                  Blood group
+                  Blood group <span className="text-[#C8102E]">*</span>
                 </label>
                 <select
                   id="req-bg"
@@ -415,11 +545,12 @@ export function PatientDashboardClient({
                       {formatBloodGroup(bg)}
                     </option>
                   ))}
+                  <option value="UNKNOWN">Unknown — Hospital to Confirm</option>
                 </select>
               </div>
               <div>
                 <label htmlFor="req-units" className="mb-1.5 block text-[14px] font-semibold">
-                  Units needed
+                  Units required
                 </label>
                 <input
                   id="req-units"
@@ -434,7 +565,7 @@ export function PatientDashboardClient({
               </div>
               <div>
                 <label htmlFor="req-date" className="mb-1.5 block text-[14px] font-semibold">
-                  Needed by date
+                  Required date
                 </label>
                 <input
                   id="req-date"
@@ -446,12 +577,24 @@ export function PatientDashboardClient({
                   className="bc-input"
                 />
               </div>
+              <div>
+                <label htmlFor="req-time" className="mb-1.5 block text-[14px] font-semibold">
+                  Required time <span className="font-normal text-[#526074]">(opt.)</span>
+                </label>
+                <input
+                  id="req-time"
+                  type="time"
+                  value={neededByTime}
+                  onChange={(e) => setNeededByTime(e.target.value)}
+                  className="bc-input"
+                />
+              </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-3">
               <div>
                 <label htmlFor="req-hosp-select" className="mb-1.5 block text-[14px] font-semibold">
-                  Verified hospital (optional quick pick)
+                  Verified hospital (quick pick)
                 </label>
                 <select
                   id="req-hosp-select"
@@ -459,7 +602,7 @@ export function PatientDashboardClient({
                   onChange={(e) => selectHospital(e.target.value)}
                   className="bc-input"
                 >
-                  <option value="">Enter any hospital in Karnataka below</option>
+                  <option value="">Enter any hospital below</option>
                   {hospitals.map((h) => (
                     <option key={h.id} value={h.id}>
                       {h.name} — {h.city}
@@ -468,20 +611,32 @@ export function PatientDashboardClient({
                 </select>
               </div>
               <div>
+                <label htmlFor="req-hosp-ref" className="mb-1.5 block text-[14px] font-semibold">
+                  Hospital reference ID <span className="font-normal text-[#526074]">(opt.)</span>
+                </label>
+                <input
+                  id="req-hosp-ref"
+                  value={hospitalReferenceId}
+                  onChange={(e) => setHospitalReferenceId(e.target.value)}
+                  placeholder="e.g. IPD-2026-441"
+                  className="bc-input"
+                />
+              </div>
+              <div>
                 <label htmlFor="req-urgency" className="mb-1.5 block text-[14px] font-semibold">
-                  Urgency
+                  Urgency level
                 </label>
                 <select
                   id="req-urgency"
                   value={urgency}
                   onChange={(e) =>
-                    setUrgency(e.target.value as "routine" | "urgent" | "emergency")
+                    setUrgency(e.target.value as "critical" | "urgent" | "scheduled")
                   }
                   className="bc-input"
                 >
-                  <option value="routine">Routine / scheduled</option>
-                  <option value="urgent">Urgent</option>
-                  <option value="emergency">Emergency</option>
+                  <option value="critical">Critical (Immediate)</option>
+                  <option value="urgent">Urgent (Same day)</option>
+                  <option value="scheduled">Scheduled (Planned procedure)</option>
                 </select>
               </div>
             </div>
@@ -604,18 +759,38 @@ export function PatientDashboardClient({
               )}
             </div>
 
-            <div>
-              <label htmlFor="req-notes" className="mb-1.5 block text-[14px] font-semibold">
-                Optional notes (avoid sensitive medical history)
-              </label>
-              <textarea
-                id="req-notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="bc-input py-2.5"
-                placeholder="Ward / coordination instructions for hospital desk"
-              />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="req-doc" className="mb-1.5 block text-[14px] font-semibold">
+                  Supporting medical document{" "}
+                  <span className="font-normal text-[#526074]">(private, PDF/JPG/PNG ≤ 5 MB)</span>
+                </label>
+                <input
+                  id="req-doc"
+                  type="file"
+                  accept=".pdf,image/jpeg,image/png,text/plain"
+                  onChange={handleDocUpload}
+                  className="bc-input py-2 text-[14px]"
+                />
+                {docFile && (
+                  <p className="mt-1 text-[12px] font-medium text-[#15803D]">
+                    Attached privately: {docFile.name}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label htmlFor="req-notes" className="mb-1.5 block text-[14px] font-semibold">
+                  Additional information
+                </label>
+                <textarea
+                  id="req-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="bc-input py-2.5"
+                  placeholder="Ward / coordination instructions (avoid unrelated medical history)"
+                />
+              </div>
             </div>
 
             {duplicateInfo && (

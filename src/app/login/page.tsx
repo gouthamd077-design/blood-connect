@@ -12,7 +12,7 @@ export const metadata = { title: "Sign in" };
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string; role?: string }>;
 }) {
   const user = await getSessionUser();
   if (user) {
@@ -25,6 +25,14 @@ export default async function LoginPage({
 
   const sp = await searchParams;
   const googleEnabled = isGoogleAuthConfigured();
+  const roleHintMap: Record<string, string> = {
+    donor: "Donor Login",
+    patient: "Patient / Requester Login",
+    hospital: "Hospital Login",
+    blood_bank: "Blood Bank Login",
+    admin: "Admin / Owner Login",
+  };
+  const roleLabel = sp.role ? roleHintMap[sp.role.toLowerCase()] : undefined;
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-[#F7F5F2] px-5 py-8 md:py-12">
@@ -71,6 +79,13 @@ export default async function LoginPage({
 
           {/* Right form column */}
           <div className="flex flex-col justify-center px-6 py-9 sm:px-10 lg:px-12 lg:py-12">
+            {roleLabel && (
+              <div className="mx-auto mb-3 w-full max-w-[400px]">
+                <span className="inline-flex rounded-full bg-[#FFF1F2] px-3 py-1 text-[12px] font-bold text-[#C8102E]">
+                  {roleLabel}
+                </span>
+              </div>
+            )}
             <LoginForm googleEnabled={googleEnabled} nextPath={sp.next ?? ""} />
           </div>
         </div>

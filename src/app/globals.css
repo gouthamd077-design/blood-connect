@@ -2,27 +2,27 @@
 @import "leaflet/dist/leaflet.css";
 
 :root {
-  --canvas: #f7f5f2;
+  --canvas: #f8f9fc;
   --surface: #ffffff;
-  --surface-tint: #fcf6f5;
-  --surface-muted: #f0ede8;
-  --border: #e5e0d8;
-  --border-strong: #d0c9be;
-  --ink: #19283e;
-  --secondary: #526074;
-  --brand: #be2142;
-  --brand-hover: #a11a36;
-  --brand-soft: #fae8ec;
-  --emergency: #751d29;
-  --emergency-soft: #f6e4e6;
-  --pending: #d99a36;
-  --pending-bg: #fdf2dc;
-  --pending-ink: #734809;
-  --verified: #18834b;
-  --verified-bg: #e6f5ed;
-  --verified-ink: #115e36;
-  --shadow-form: 0 10px 30px -12px rgba(25, 40, 62, 0.1),
-    0 2px 6px rgba(25, 40, 62, 0.04);
+  --surface-tint: #fff1f2;
+  --surface-muted: #f1f5f9;
+  --border: #e5e7eb;
+  --border-strong: #cbd5e1;
+  --ink: #172033;
+  --secondary: #475569;
+  --brand: #c8102e;
+  --brand-hover: #8b0015;
+  --brand-soft: #fff1f2;
+  --emergency: #8b0015;
+  --emergency-soft: #ffe4e6;
+  --pending: #d97706;
+  --pending-bg: #fffbeb;
+  --pending-ink: #92400e;
+  --verified: #16a34a;
+  --verified-bg: #f0fdf4;
+  --verified-ink: #15803d;
+  --shadow-form: 0 14px 36px -14px rgba(23, 32, 51, 0.12),
+    0 2px 8px rgba(23, 32, 51, 0.04);
 }
 
 @theme inline {
@@ -241,5 +241,107 @@ textarea {
 }
 
 .bc-fade-in {
-  animation: bcFadeIn 180ms ease-out;
+  animation: bcFadeIn 220ms ease-out;
+}
+
+/* Cinematic opening & storytelling keyframes */
+@keyframes bcDropFall {
+  0% { transform: translateY(-220px) scale(0.88, 1.16); opacity: 0; }
+  25% { opacity: 1; }
+  78% { transform: translateY(0px) scale(0.95, 1.08); opacity: 1; }
+  92% { transform: translateY(6px) scale(1.18, 0.72); opacity: 1; }
+  100% { transform: translateY(4px) scale(0.4, 0.3); opacity: 0; }
+}
+
+@keyframes bcRippleExpand {
+  0% { transform: scale(0.15); opacity: 0.9; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+
+@keyframes bcPinPop {
+  0% { transform: scale(0); opacity: 0; }
+  70% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes bcEcgDraw {
+  from { stroke-dashoffset: 600; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes bcHeartReveal {
+  0% { transform: scale(0.5); opacity: 0; }
+  60% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes bcFluidWave {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-18px); }
+}
+
+@keyframes bcRadarPulse {
+  0% { transform: scale(0.85); opacity: 0.75; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+
+@keyframes bcFadeZoomOut {
+  0% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.05); }
+}
+
+.bc-drop-fall {
+  animation: bcDropFall 1.05s cubic-bezier(0.32, 0, 0.67, 0.25) forwards;
+}
+
+.bc-ripple-1 {
+  animation: bcRippleExpand 1.3s ease-out 0.92s forwards;
+  opacity: 0;
+}
+.bc-ripple-2 {
+  animation: bcRippleExpand 1.3s ease-out 1.12s forwards;
+  opacity: 0;
+}
+.bc-ripple-3 {
+  animation: bcRippleExpand 1.3s ease-out 1.32s forwards;
+  opacity: 0;
+}
+
+.bc-ecg-draw {
+  stroke-dasharray: 600;
+  stroke-dashoffset: 600;
+  animation: bcEcgDraw 1.05s ease-out 1.95s forwards;
+}
+
+.bc-heart-reveal {
+  opacity: 0;
+  animation: bcHeartReveal 0.65s cubic-bezier(0.16, 1, 0.3, 1) 1.85s forwards;
+}
+
+.bc-fluid-wave {
+  animation: bcFluidWave 4.5s ease-in-out infinite;
+}
+
+.bc-radar-pulse {
+  animation: bcRadarPulse 2.4s ease-out infinite;
+}
+
+.bc-intro-exit {
+  animation: bcFadeZoomOut 0.55s ease-in-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bc-drop-fall,
+  .bc-ripple-1,
+  .bc-ripple-2,
+  .bc-ripple-3,
+  .bc-ecg-draw,
+  .bc-heart-reveal,
+  .bc-fluid-wave,
+  .bc-radar-pulse,
+  .bc-fade-in,
+  .bc-intro-exit {
+    animation: none !important;
+    transition: none !important;
+  }
 }

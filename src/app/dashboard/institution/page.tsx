@@ -44,6 +44,8 @@ export default async function InstitutionDashboardPage() {
 
   const incomingRequests = allRequests.filter(
     (r) =>
+      r.status === "pending_hospital_verification" ||
+      r.status === "needs_info" ||
       r.status === "matching" ||
       r.status === "in_progress" ||
       r.hospitalInstitutionId === inst.id

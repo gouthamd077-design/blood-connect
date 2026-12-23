@@ -21,9 +21,26 @@ export type InstitutionVerificationStatus =
   | "rejected"
   | "suspended";
 
-export type RequestUrgency = "routine" | "urgent" | "emergency";
+export type BloodComponent =
+  | "whole_blood"
+  | "prbc"
+  | "platelets"
+  | "ffp"
+  | "cryoprecipitate"
+  | "other"
+  | "not_sure";
+
+export type RequestUrgency =
+  | "routine"
+  | "scheduled"
+  | "urgent"
+  | "emergency"
+  | "critical";
 
 export type RequestStatus =
+  | "pending_hospital_verification"
+  | "needs_info"
+  | "rejected"
   | "pending_review"
   | "matching"
   | "in_progress"
@@ -151,19 +168,34 @@ export interface BloodRequest {
   id: string; // stable ID e.g. BC-REQ-2026-0001
   requesterUid: string;
   requesterName: string;
+  patientName?: string;
   contactPhone: string;
   hospitalName: string;
   hospitalInstitutionId?: string;
+  hospitalReferenceId?: string;
   locality: string;
   location: GeoPoint;
   bloodGroup: BloodGroup;
+  bloodGroupUnknown?: boolean;
+  bloodComponent?: BloodComponent;
+  bloodComponentOther?: string;
   unitsRequested: number;
   neededByDate: string; // ISO date
+  neededByTime?: string; // HH:MM optional
   urgency: RequestUrgency;
   notes?: string;
+  supportingDocFileName?: string;
+  supportingDocStoragePath?: string;
   status: RequestStatus;
   currentRadiusKm: number; // 5 -> 10 -> 25
   escalationStage: 1 | 2 | 3;
+  customStage2Minutes?: number;
+  customStage3Minutes?: number;
+  hospitalVerifiedByUid?: string;
+  hospitalVerifiedByName?: string;
+  hospitalVerifiedAt?: string;
+  hospitalVerificationNotes?: string;
+  infoRequestMessage?: string;
   matchingStartedAt?: string;
   lastEscalatedAt?: string;
   expiresAt: string;
@@ -179,6 +211,24 @@ export interface BloodRequest {
   closedByUid?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DonationCamp {
+  id: string;
+  title: string;
+  organizerName: string;
+  institutionId?: string;
+  venue: string;
+  district: string;
+  state: string;
+  campDate: string;
+  startTime: string;
+  endTime: string;
+  contactPhone?: string;
+  registrationUrl?: string;
+  notes?: string;
+  verified: boolean;
+  createdAt: string;
 }
 
 export interface DonorResponse {

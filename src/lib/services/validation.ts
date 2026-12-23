@@ -51,19 +51,40 @@ export const registerSchema = z.object({
   evidenceMimeType: z.string().max(120).optional(),
 });
 
+export const bloodComponentSchema = z.enum([
+  "whole_blood",
+  "prbc",
+  "platelets",
+  "ffp",
+  "cryoprecipitate",
+  "other",
+  "not_sure",
+]);
+
 export const createRequestSchema = z.object({
   requesterName: z.string().trim().min(2, "Enter requester name.").max(100),
+  patientName: z.string().trim().min(2, "Enter patient name.").max(100).optional(),
   contactPhone: z.string().trim().min(7, "Enter a valid contact number.").max(25),
   hospitalName: z.string().trim().min(2, "Enter hospital name.").max(160),
   hospitalInstitutionId: z.string().trim().optional(),
+  hospitalReferenceId: z.string().trim().max(80).optional(),
   locality: z.string().trim().min(2, "Enter locality.").max(120),
   lat: z.coerce.number().min(-90).max(90),
   lng: z.coerce.number().min(-180).max(180),
-  bloodGroup: bloodGroupSchema,
+  bloodGroup: bloodGroupSchema.optional(),
+  bloodGroupUnknown: z.boolean().optional(),
+  bloodComponent: bloodComponentSchema.default("whole_blood"),
+  bloodComponentOther: z.string().trim().max(120).optional(),
   unitsRequested: z.coerce.number().int().min(1).max(20),
   neededByDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Select a valid date."),
-  urgency: z.enum(["routine", "urgent", "emergency"]),
+  neededByTime: z.string().trim().max(20).optional(),
+  urgency: z.enum(["routine", "scheduled", "urgent", "emergency", "critical"]),
   notes: z.string().trim().max(600).optional(),
+  supportingDocFileName: z.string().trim().max(180).optional(),
+  supportingDocBase64: z.string().max(7_000_000).optional(),
+  supportingDocMimeType: z.string().max(120).optional(),
+  customStage2Minutes: z.coerce.number().int().min(1).max(180).optional(),
+  customStage3Minutes: z.coerce.number().int().min(2).max(360).optional(),
   idempotencyKey: z.string().trim().min(4).max(120).optional(),
   requestDuplicateReview: z.boolean().optional(),
 });

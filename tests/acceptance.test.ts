@@ -8,7 +8,7 @@ import {
   isDonorEligibleForRequest,
   sanitizeResponseForViewer,
 } from "../src/lib/domain/matching";
-import { MANDYA_CENTER, findPlaceByName, isWithinKarnataka } from "../src/lib/domain/blood";
+import { MANDYA_CENTER, findPlaceByName, isComponentCompatible, isWithinKarnataka } from "../src/lib/domain/blood";
 import { evaluatePreCheck } from "../src/lib/domain/eligibility";
 import { generateCertificatePdf } from "../src/lib/services/certificate-pdf";
 import { runMatchingForRequest, runScheduledEscalationAndExpiry } from "../src/lib/services/matching-service";
@@ -425,5 +425,62 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     const tnUnmapped = queryUnmappedDirectoryCentres({ state: "Tamil Nadu", limit: 20 });
     assert.ok(tnUnmapped.total > 0);
     assert.equal(tnUnmapped.items[0]!.locationPrecision, "none");
+  });
+
+  it("10. Component-specific compatibility & hospital verification gate", async () => {
+    // PRBC: O- can donate to A+
+    assert.equal(isComponentCompatible("O-", "A+", "prbc"), true);
+    // Whole blood: strict ABO/RhD match preferred
+    assert.equal(isComponentCompatible("O-", "A+", "whole_blood"), false);
+    assert.equal(isComponentCompatible("A+", "A+", "whole_blood"), true);
+    // FFP (reverse ABO plasma compatibility): AB+ can donate to O+, O- cannot donate to AB+
+    assert.equal(isComponentCompatible("AB+", "O+", "ffp"), true);
+    assert.equal(isComponentCompatible("O-", "AB+", "ffp"), false);
+    // Unconfirmed products never auto-match
+    assert.equal(isComponentCompatible("O-", "O-", "not_sure"), false);
+    assert.equal(isComponentCompatible("O-", "O-", "other"), false);
+
+    // Pending hospital verification MUST NOT start donor matching
+    const now = new Date();
+    const pendingReq = {
+      id: "BC-REQ-TEST-HOSP-GATE",
+      requesterUid: "usr_patient_asha",
+      requesterName: "Asha Kumari",
+      patientName: "Patient Demo",
+      contactPhone: "+91 90000 10001",
+      hospitalName: "Mandya Test Hospital",
+      locality: "Mandya City",
+      location: MANDYA_CENTER,
+      bloodGroup: "O+" as const,
+      bloodComponent: "prbc" as const,
+      unitsRequested: 2,
+      neededByDate: now.toISOString().slice(0, 10),
+      urgency: "critical" as const,
+      status: "pending_hospital_verification" as const,
+      currentRadiusKm: 5,
+      escalationStage: 1 as 1 | 2 | 3,
+      expiresAt: new Date(now.getTime() + 3600_000).toISOString(),
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    await store.saveBloodRequest(pendingReq);
+    const blockedMatch = await runMatchingForRequest(pendingReq, now);
+    assert.equal(blockedMatch.newlyInvitedCount, 0);
+
+    // Custom escalation timings honoured
+    const matchingReq = {
+      ...pendingReq,
+      status: "matching" as const,
+      matchingStartedAt: now.toISOString(),
+      customStage2Minutes: 2,
+      customStage3Minutes: 4,
+    };
+    const esc = computeNextEscalationStage(
+      matchingReq,
+      0,
+      new Date(now.getTime() + 3 * 60_000)
+    );
+    assert.equal(esc.shouldEscalate, true);
+    assert.equal(esc.nextRadiusKm, 10);
   });
 });
