@@ -6,7 +6,7 @@ import { isIntervalEligible } from "@/lib/domain/matching";
 import { z } from "zod";
 
 const respondSchema = z.object({
-  decision: z.enum(["accepted", "declined"]),
+  decision: z.enum(["accepted", "on_the_way", "declined"]),
   consentToShareContact: z.boolean().optional(),
   notes: z.string().trim().max(300).optional(),
 });
@@ -61,8 +61,8 @@ export async function POST(
     return NextResponse.json({ error: "Donor profile missing." }, { status: 404 });
   }
 
-  if (parsed.data.decision === "accepted") {
-    // STRICT CRITERIA GATE: donor must pass preliminary eligibility check before accepting a donation request
+  if (parsed.data.decision === "accepted" || parsed.data.decision === "on_the_way") {
+    // STRICT CRITERIA GATE: donor must pass preliminary eligibility check before accepting/travelling
     if (donor.screeningStatus !== "basic_criteria_satisfied") {
       return NextResponse.json(
         {
@@ -84,6 +84,13 @@ export async function POST(
     }
   }
 
+  if (parsed.data.decision === "on_the_way" && existing.status !== "accepted" && existing.status !== "on_the_way") {
+    return NextResponse.json(
+      { error: "Accept the request first before marking On My Way." },
+      { status: 400 }
+    );
+  }
+
   if (parsed.data.decision === "accepted" && !parsed.data.consentToShareContact) {
     return NextResponse.json(
       {
@@ -95,12 +102,28 @@ export async function POST(
   }
 
   const nowIso = new Date().toISOString();
-  const wasAccepted = existing.status === "accepted";
+  const wasAccepted = existing.status === "accepted" || existing.status === "on_the_way";
   existing.status = parsed.data.decision;
   existing.respondedAt = nowIso;
   existing.notes = parsed.data.notes;
 
-  if (parsed.data.decision === "accepted") {
+  if (parsed.data.decision === "on_the_way") {
+    existing.consentToShareContact = true;
+    existing.sharedContactPhone = donor.phone;
+    existing.sharedContactEmail = donor.email;
+    await store.createNotificationIfAbsent({
+      id: randomId("notif", 8),
+      userUid: bloodReq.requesterUid,
+      eventKey: `on_the_way:${bloodReq.id}:${donor.uid}`,
+      type: "donor_accepted",
+      title: `Donor is on the way for ${bloodReq.id}`,
+      body: `${donor.name} (${donor.bloodGroup}) is travelling to ${bloodReq.hospitalName}. Marker updated to orange.`,
+      relatedRequestId: bloodReq.id,
+      link: `/requests/${bloodReq.id}`,
+      read: false,
+      createdAt: nowIso,
+    });
+  } else if (parsed.data.decision === "accepted") {
     existing.consentToShareContact = true;
     existing.sharedContactPhone = donor.phone;
     existing.sharedContactEmail = donor.email;

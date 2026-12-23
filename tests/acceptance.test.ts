@@ -535,4 +535,51 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     );
     assert.equal(passed.eligible, true);
   });
+
+  it("12. On-the-way donor status: contact visible while open+consented, stripped after closure", () => {
+    const respOnTheWay = {
+      id: "r_otw",
+      requestId: "r",
+      donorUid: "usr_donor_ananya",
+      donorName: "Ananya Rao",
+      donorBloodGroup: "O-" as const,
+      distanceKm: 3.7,
+      radiusStageKm: 5,
+      status: "on_the_way" as const,
+      consentToShareContact: true,
+      sharedContactPhone: "+91 90000 20001",
+      sharedContactEmail: "ananya@example.com",
+      invitedAt: new Date().toISOString(),
+    };
+
+    const whileMatching = sanitizeResponseForViewer(
+      respOnTheWay,
+      "matching",
+      "patient",
+      "usr_patient_asha",
+      true
+    );
+    assert.equal(whileMatching.sharedContactPhone, "+91 90000 20001");
+    assert.equal(whileMatching.sharedContactEmail, "ananya@example.com");
+
+    const withoutConsent = sanitizeResponseForViewer(
+      { ...respOnTheWay, consentToShareContact: false },
+      "matching",
+      "patient",
+      "usr_patient_asha",
+      true
+    );
+    assert.equal(withoutConsent.sharedContactPhone, undefined);
+    assert.equal(withoutConsent.sharedContactEmail, undefined);
+
+    const afterFulfilled = sanitizeResponseForViewer(
+      respOnTheWay,
+      "fulfilled",
+      "patient",
+      "usr_patient_asha",
+      true
+    );
+    assert.equal(afterFulfilled.sharedContactPhone, undefined);
+    assert.equal(afterFulfilled.sharedContactEmail, undefined);
+  });
 });

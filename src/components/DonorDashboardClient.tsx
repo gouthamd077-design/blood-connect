@@ -169,7 +169,7 @@ export function DonorDashboardClient({
 
   async function respondToInvitation(
     requestId: string,
-    decision: "accepted" | "declined",
+    decision: "accepted" | "on_the_way" | "declined",
     consent = false
   ) {
     setBusy(true);
@@ -188,7 +188,9 @@ export function DonorDashboardClient({
       setMessage(
         decision === "accepted"
           ? "Accepted. Your contact details are now shared only until the request closes."
-          : "Invitation declined privately. No contact details were shared."
+          : decision === "on_the_way"
+            ? "Marked On My Way — the hospital and requester now see your orange travelling marker (no live GPS tracking)."
+            : "Invitation declined or withdrawn privately. No contact details are shared."
       );
       await refresh();
     } catch (err) {
@@ -486,13 +488,19 @@ export function DonorDashboardClient({
                     )}
                     <StatusBadge
                       variant={
-                        inv.status === "accepted"
-                          ? "verified"
-                          : inv.status === "declined" || inv.status === "expired"
-                            ? "unavailable"
-                            : "matching"
+                        inv.status === "on_the_way"
+                          ? "pending"
+                          : inv.status === "accepted"
+                            ? "verified"
+                            : inv.status === "declined" || inv.status === "expired"
+                              ? "unavailable"
+                              : "matching"
                       }
-                      label={inv.status}
+                      label={
+                        inv.status === "on_the_way"
+                          ? "Travelling to hospital"
+                          : inv.status
+                      }
                     />
                   </div>
                   <p className="text-[14px] text-[#526074]">
@@ -532,13 +540,42 @@ export function DonorDashboardClient({
                     </div>
                   )}
 
-                {inv.status === "accepted" && (
-                  <Link
-                    href={`/requests/${inv.requestId}`}
-                    className="text-[14px] font-semibold text-[#BE2142] hover:underline"
-                  >
-                    View request status →
-                  </Link>
+                {(inv.status === "accepted" || inv.status === "on_the_way") && (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {inv.status === "accepted" &&
+                      (inv.requestSummary?.status === "matching" ||
+                        inv.requestSummary?.status === "in_progress") && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            respondToInvitation(inv.requestId, "on_the_way", true)
+                          }
+                          className="bc-btn-primary !bg-[#EA580C] !border-[#EA580C] hover:!bg-[#C2410C] !min-h-[40px] !px-4 !text-[13px]"
+                        >
+                          On My Way
+                        </button>
+                      )}
+                    {(inv.requestSummary?.status === "matching" ||
+                      inv.requestSummary?.status === "in_progress") && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          respondToInvitation(inv.requestId, "declined", false)
+                        }
+                        className="bc-btn-neutral !min-h-[40px] !px-3.5 !text-[13px]"
+                      >
+                        Withdraw
+                      </button>
+                    )}
+                    <Link
+                      href={`/requests/${inv.requestId}`}
+                      className="text-[14px] font-semibold text-[#BE2142] hover:underline"
+                    >
+                      View request status →
+                    </Link>
+                  </div>
                 )}
               </article>
             ))}

@@ -65,7 +65,12 @@ export type DonationVerificationStatus =
   | "rejected"
   | "needs_info";
 
-export type DonorResponseStatus = "invited" | "accepted" | "declined" | "expired";
+export type DonorResponseStatus =
+  | "invited"
+  | "accepted"
+  | "on_the_way"
+  | "declined"
+  | "expired";
 
 export interface GeoPoint {
   lat: number;

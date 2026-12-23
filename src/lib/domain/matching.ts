@@ -220,7 +220,7 @@ export function sanitizeResponseForViewer(
     isDonorSelf ||
     isAdmin ||
     (!isClosed &&
-      response.status === "accepted" &&
+      (response.status === "accepted" || response.status === "on_the_way") &&
       response.consentToShareContact &&
       (isRequestOwner ||
         viewerRole === "hospital" ||

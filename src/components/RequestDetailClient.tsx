@@ -20,6 +20,7 @@ import type {
   PublicStockResult,
   UserRole,
 } from "@/lib/types";
+import { InteractiveDonorMap } from "./InteractiveDonorMap";
 import { MandyaMap } from "./MandyaMap";
 import {
   RequestStatusTracker,
@@ -380,47 +381,67 @@ export function RequestDetailClient({
         )}
       </section>
 
-      {/* Map showing hospital + matching radius circle + nearby stock centres */}
-      <section className="bc-card bg-white p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[17px] font-bold text-[#19283E]">
-            Hospital location &amp; {req.currentRadiusKm} km search radius
-          </h2>
-          <span className="text-[12px] text-[#526074]">
-            Donor home coordinates are never plotted here.
-          </span>
-        </div>
-        <MandyaMap
-          center={req.location}
-          zoom={req.currentRadiusKm >= 25 ? 10 : req.currentRadiusKm >= 10 ? 11 : 12}
-          radiusCircleKm={req.currentRadiusKm}
-          heightClass="h-[300px]"
-          markers={[
-            {
-              id: "req_hospital",
-              title: req.hospitalName,
-              subtitle: `Requested: ${formatBloodGroup(req.bloodGroup)}`,
-              lat: req.location.lat,
-              lng: req.location.lng,
-              tone: "brand",
-            },
-            ...stock.map((s) => ({
-              id: s.institutionId,
-              title: s.institutionName,
-              subtitle: `${s.distanceKm} km away`,
-              badge: `${formatBloodGroup(s.bloodGroup)}: ${
-                s.availableUnits ?? "unreported"
-              }`,
-              lat: s.location.lat,
-              lng: s.location.lng,
-              tone:
-                s.freshnessState === "available"
-                  ? ("verified" as const)
-                  : ("pending" as const),
-            })),
-          ]}
-        />
-      </section>
+      {/* Interactive Nearby Blood Donor Map for authorized verified requests */}
+      {(isOwner || isVerifiedInstitution || viewerRole === "admin") &&
+      (req.status === "matching" || req.status === "in_progress" || req.status === "fulfilled") ? (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[18px] font-bold text-[#0F172A]">
+              Interactive nearby donor map ({req.currentRadiusKm} km search radius)
+            </h2>
+            <span className="text-[12px] text-[#64748B]">
+              Privacy-protected approximate donor markers — exact home GPS is never exposed.
+            </span>
+          </div>
+          <InteractiveDonorMap
+            requestId={req.id}
+            initialRadiusKm={req.currentRadiusKm}
+            initialBloodGroup={req.bloodGroupUnknown ? "" : req.bloodGroup}
+            initialComponent={req.bloodComponent ?? ""}
+          />
+        </section>
+      ) : (
+        <section className="bc-card bg-white p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[17px] font-bold text-[#19283E]">
+              Hospital location &amp; {req.currentRadiusKm} km search radius
+            </h2>
+            <span className="text-[12px] text-[#526074]">
+              Individual donor markers unlock once the hospital verifies this request.
+            </span>
+          </div>
+          <MandyaMap
+            center={req.location}
+            zoom={req.currentRadiusKm >= 25 ? 10 : req.currentRadiusKm >= 10 ? 11 : 12}
+            radiusCircleKm={req.currentRadiusKm}
+            heightClass="h-[300px]"
+            markers={[
+              {
+                id: "req_hospital",
+                title: req.hospitalName,
+                subtitle: `Requested: ${formatBloodGroup(req.bloodGroup)}`,
+                lat: req.location.lat,
+                lng: req.location.lng,
+                tone: "brand",
+              },
+              ...stock.map((s) => ({
+                id: s.institutionId,
+                title: s.institutionName,
+                subtitle: `${s.distanceKm} km away`,
+                badge: `${formatBloodGroup(s.bloodGroup)}: ${
+                  s.availableUnits ?? "unreported"
+                }`,
+                lat: s.location.lat,
+                lng: s.location.lng,
+                tone:
+                  s.freshnessState === "available"
+                    ? ("verified" as const)
+                    : ("pending" as const),
+              })),
+            ]}
+          />
+        </section>
+      )}
 
       {/* Donor Responses */}
       <section className="bc-card bg-white p-6 space-y-4">
@@ -488,20 +509,24 @@ export function RequestDetailClient({
 
                 <StatusBadge
                   variant={
-                    r.status === "accepted"
-                      ? "verified"
-                      : r.status === "declined" || r.status === "expired"
-                        ? "unavailable"
-                        : "matching"
+                    r.status === "on_the_way"
+                      ? "pending"
+                      : r.status === "accepted"
+                        ? "verified"
+                        : r.status === "declined" || r.status === "expired"
+                          ? "unavailable"
+                          : "matching"
                   }
                   label={
-                    r.status === "accepted"
-                      ? "Accepted"
-                      : r.status === "declined"
-                        ? "Declined"
-                        : r.status === "expired"
-                          ? "Expired"
-                          : "Invited"
+                    r.status === "on_the_way"
+                      ? "On the way"
+                      : r.status === "accepted"
+                        ? "Accepted"
+                        : r.status === "declined"
+                          ? "Declined"
+                          : r.status === "expired"
+                            ? "Expired"
+                            : "Invited"
                   }
                 />
               </div>
