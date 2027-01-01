@@ -14,10 +14,12 @@ import {
 } from "@/lib/domain/blood";
 import {
   countAvailableCompatibleDonors,
+  queryPublicDonors,
   queryPublicStock,
   queryUnmappedDirectoryCentres,
   summarizeVerifiedCentresFromOrigin,
 } from "@/lib/services/stock-service";
+import type { BloodComponent } from "@/lib/types";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -132,26 +134,40 @@ export async function GET(request: Request) {
 
   const sortBy = sortParam === "distance" ? "distance" : "freshness";
 
-  const [results, summary, availableDonorCount] = await Promise.all([
+  const componentParam = (searchParams.get("component") ?? "").trim() as BloodComponent | "";
+  const ignoreDistrictForRadius = searchParams.get("crossDistrict") === "true";
+
+  const [results, summary, availableDonorCount, publicDonors] = await Promise.all([
     queryPublicStock({
       bloodGroup,
       origin,
       maxDistanceKm,
       state: matchedState,
-      district: effectiveDistrict,
+      district: ignoreDistrictForRadius ? null : effectiveDistrict,
       includeUnverified,
       includeHistoricDirectory,
       sortBy,
       maxCentres,
     }),
-    summarizeVerifiedCentresFromOrigin(origin, maxDistanceKm, effectiveDistrict, {
-      stateFilter: matchedState,
-      includeHistoricDirectory,
-    }),
+    summarizeVerifiedCentresFromOrigin(
+      origin,
+      maxDistanceKm,
+      ignoreDistrictForRadius ? null : effectiveDistrict,
+      {
+        stateFilter: matchedState,
+        includeHistoricDirectory,
+      }
+    ),
     countAvailableCompatibleDonors({
       origin,
       maxDistanceKm,
       bloodGroup,
+    }),
+    queryPublicDonors({
+      origin,
+      maxDistanceKm,
+      bloodGroup,
+      component: componentParam || null,
     }),
   ]);
 
@@ -191,10 +207,14 @@ export async function GET(request: Request) {
     unmappedCount: unmapped.total,
     unmappedCentres: unmapped.items,
     donorSummary: {
-      availableCount: availableDonorCount,
+      availableCount: publicDonors.filter((d) => d.availabilityState === "available_now").length,
+      totalOptedInCount: publicDonors.length,
+      legacyFreshCount: availableDonorCount,
       bloodGroupChecked: bloodGroup ?? "ALL",
+      componentChecked: componentParam || "ALL",
       radiusKm: maxDistanceKm ?? null,
     },
+    donors: publicDonors,
     results,
   });
 }

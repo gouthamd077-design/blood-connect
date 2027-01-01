@@ -54,8 +54,10 @@ export const registerSchema = z.object({
 export const bloodComponentSchema = z.enum([
   "whole_blood",
   "prbc",
-  "platelets",
   "ffp",
+  "rdp",
+  "sdp",
+  "platelets",
   "cryoprecipitate",
   "other",
   "not_sure",
@@ -94,6 +96,9 @@ export const stockUpdateSchema = z.object({
   availableUnits: z.number().int().min(0).max(9999).nullable(),
   reservedUnits: z.number().int().min(0).max(9999),
   issuedUnits: z.number().int().min(0).max(9999),
+  componentStocks: z
+    .record(z.string(), z.number().int().min(0).max(9999).nullable())
+    .optional(),
   expectedVersion: z.number().int().min(0),
 });
 

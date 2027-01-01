@@ -80,6 +80,7 @@ export interface BloodConnectStore {
     availableUnits: number | null;
     reservedUnits: number;
     issuedUnits: number;
+    componentStocks?: import("../types").ComponentStockMap | null;
     expectedVersion: number;
     updatedByUid: string;
     updatedByName: string;

@@ -95,7 +95,7 @@ export const BLOOD_COMPONENTS: BloodComponentMeta[] = [
     id: "whole_blood",
     label: "Whole Blood",
     shortLabel: "Whole Blood",
-    description: "Unseparated donated blood containing red cells, plasma, and platelets.",
+    description: "Unseparated blood containing red cells, plasma, and platelets together.",
     compatibilityRule: "ABO & RhD group-specific preferred (hospital crossmatch required).",
     storageNote: "2–6 °C",
     fluidColor: "#C8102E",
@@ -105,37 +105,47 @@ export const BLOOD_COMPONENTS: BloodComponentMeta[] = [
     id: "prbc",
     label: "Packed Red Blood Cells (PRBC)",
     shortLabel: "PRBC",
-    description: "Concentrated red cells used for anaemia, surgery, and trauma blood loss.",
-    compatibilityRule: "RBC ABO/Rh compatibility (O− universal PRBC donor in emergencies).",
+    description: "Concentrated red cells that carry oxygen — used for anaemia, surgery, or trauma.",
+    compatibilityRule: "RBC ABO/Rh compatibility; final crossmatch required by the blood centre.",
     storageNote: "2–6 °C",
     fluidColor: "#9F1239",
     fluidSoftBg: "#FFE4E6",
   },
   {
-    id: "platelets",
-    label: "Platelets",
-    shortLabel: "Platelets",
-    description: "Used for clotting support during dengue, chemotherapy, or severe bleeding.",
-    compatibilityRule: "ABO-compatible plasma / platelet apheresis rules; hospital confirms.",
-    storageNote: "20–24 °C (agitated)",
-    fluidColor: "#D97706",
-    fluidSoftBg: "#FEF3C7",
-  },
-  {
     id: "ffp",
     label: "Fresh Frozen Plasma (FFP)",
     shortLabel: "FFP",
-    description: "Plasma rich in clotting factors for liver disease, burns, or coagulation disorders.",
-    compatibilityRule: "Reverse ABO plasma compatibility (AB universal plasma donor).",
+    description: "Frozen liquid part of blood rich in clotting proteins for bleeding or liver conditions.",
+    compatibilityRule: "Reverse ABO plasma compatibility (hospital blood centre confirms).",
     storageNote: "≤ −18 °C",
     fluidColor: "#CA8A04",
     fluidSoftBg: "#FEF9C3",
   },
   {
+    id: "rdp",
+    label: "Random Donor Platelets (RDP)",
+    shortLabel: "RDP",
+    description: "Platelets separated from a regular whole-blood donation to help blood clot.",
+    compatibilityRule: "Hospital blood centre confirms ABO/Rh platelet pooling & compatibility.",
+    storageNote: "20–24 °C (agitated)",
+    fluidColor: "#D97706",
+    fluidSoftBg: "#FEF3C7",
+  },
+  {
+    id: "sdp",
+    label: "Single Donor Platelets (SDP)",
+    shortLabel: "SDP",
+    description: "Higher-dose platelets collected from one donor using a special machine (apheresis).",
+    compatibilityRule: "Apheresis donor suitability & compatibility must be confirmed by medical staff.",
+    storageNote: "20–24 °C (agitated)",
+    fluidColor: "#B45309",
+    fluidSoftBg: "#FDE68A",
+  },
+  {
     id: "cryoprecipitate",
     label: "Cryoprecipitate",
     shortLabel: "Cryo",
-    description: "Concentrated fibrinogen and clotting factors for specific bleeding emergencies.",
+    description: "Concentrated plasma proteins that help form clots in specific bleeding emergencies.",
     compatibilityRule: "Plasma ABO rules apply where applicable; hospital blood centre confirms.",
     storageNote: "≤ −18 °C",
     fluidColor: "#EA580C",
@@ -143,30 +153,21 @@ export const BLOOD_COMPONENTS: BloodComponentMeta[] = [
   },
   {
     id: "other",
-    label: "Other — Specify",
-    shortLabel: "Other",
-    description: "Specialized blood product (e.g., washed RBCs, granulocytes, irradiated unit).",
-    compatibilityRule: "Hospital blood centre must specify exact product & matching rules.",
-    storageNote: "Per product",
+    label: "Other / Confirm with Hospital",
+    shortLabel: "Other / Confirm",
+    description: "Specialized product or unsure of the exact component on the hospital prescription.",
+    compatibilityRule: "Matching pauses until the hospital confirms exact product & blood group.",
+    storageNote: "Confirmed by hospital",
     fluidColor: "#475569",
     fluidSoftBg: "#F1F5F9",
-    requiresHospitalConfirmation: true,
-  },
-  {
-    id: "not_sure",
-    label: "Not Sure — Hospital to Confirm",
-    shortLabel: "Hospital to confirm",
-    description: "Select this when unsure of the exact component on the prescription.",
-    compatibilityRule: "Matching pauses until the hospital confirms component & blood group.",
-    storageNote: "TBD by hospital",
-    fluidColor: "#64748B",
-    fluidSoftBg: "#F8FAFC",
     requiresHospitalConfirmation: true,
   },
 ];
 
 export function getBloodComponentLabel(component?: BloodComponent | null, other?: string): string {
   if (!component) return "Whole Blood";
+  if (component === "platelets") return "Platelets (Legacy — confirm RDP/SDP)";
+  if (component === "not_sure") return "Confirm with Hospital";
   if (component === "other" && other?.trim()) return other.trim();
   return BLOOD_COMPONENTS.find((c) => c.id === component)?.label ?? component;
 }
@@ -191,6 +192,8 @@ export function isComponentCompatible(
     case "cryoprecipitate":
       return PLASMA_COMPATIBLE_DONORS[recipientGroup].includes(donorGroup);
     case "platelets":
+    case "rdp":
+    case "sdp":
       // Preliminary ABO plasma-compatible screen; hospital confirms exact apheresis/RDP policy
       return PLASMA_COMPATIBLE_DONORS[recipientGroup].includes(donorGroup);
     case "other":
@@ -226,7 +229,9 @@ export const MANDYA_LOCALITIES: Array<{
 
 export const SEARCH_RADIUS_OPTIONS = [5, 10, 25] as const;
 
-export const EXPANDING_RADIUS_STEPS = [5, 10, 25, 50, 100, 250, 600] as const;
+export const FIND_BLOOD_RADIUS_OPTIONS = [2, 5, 10, 15, 25, 50, 100] as const;
+
+export const EXPANDING_RADIUS_STEPS = [2, 5, 10, 15, 25, 50, 100, 250, 600] as const;
 
 export function getNextExpandingRadius(currentKm: number): number | null {
   for (const step of EXPANDING_RADIUS_STEPS) {

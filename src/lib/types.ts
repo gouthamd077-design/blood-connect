@@ -24,11 +24,15 @@ export type InstitutionVerificationStatus =
 export type BloodComponent =
   | "whole_blood"
   | "prbc"
-  | "platelets"
   | "ffp"
+  | "rdp"
+  | "sdp"
+  | "platelets"
   | "cryoprecipitate"
   | "other"
   | "not_sure";
+
+export type ComponentStockMap = Partial<Record<BloodComponent, number | null>>;
 
 export type RequestUrgency =
   | "routine"
@@ -163,6 +167,7 @@ export interface BloodStockEntry {
   availableUnits: number | null; // null represents unreported
   reservedUnits: number;
   issuedUnits: number;
+  componentStocks?: ComponentStockMap | null;
   version: number;
   updatedByUid: string;
   updatedByName: string;
@@ -422,6 +427,7 @@ export interface PublicStockResult {
   availableUnits: number | null;
   reservedUnits: number;
   issuedUnits: number;
+  componentStocks?: ComponentStockMap | null;
   lastUpdatedAt: string | null;
   freshnessState:
     | "available"
@@ -429,6 +435,21 @@ export interface PublicStockResult {
     | "outdated"
     | "unreported"
     | "unverified";
+}
+
+export interface PublicDonorResult {
+  id: string; // HMAC-hashed public id (never raw UID)
+  displayName: string; // First name + last initial for real donors
+  bloodGroup: BloodGroup;
+  locality: string; // Approximate area only
+  approxLocation: GeoPoint; // HMAC-offset for real donors; never exact residential GPS
+  distanceKm: number;
+  availabilityState: "available_now" | "confirmation_required" | "unavailable";
+  lastConfirmedAt: string | null;
+  donationPreference: string;
+  lastDonationDate: string | null;
+  isDemoData: boolean;
+  demoPhone?: string; // Strictly for fictional demo donors only
 }
 
 export interface SessionUser {

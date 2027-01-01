@@ -14,6 +14,7 @@ import {
 } from "@/lib/domain/blood";
 import {
   countAvailableCompatibleDonors,
+  queryPublicDonors,
   queryPublicStock,
   queryUnmappedDirectoryCentres,
   summarizeVerifiedCentresFromOrigin,
@@ -21,6 +22,7 @@ import {
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { FindBloodClient } from "@/components/FindBloodClient";
+import { FindBloodNearbyPanel } from "@/components/FindBloodNearbyPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -76,33 +78,39 @@ export default async function FindBloodPage({
     if (stateCenter) initialOrigin = stateCenter;
   }
 
-  const [user, initialResults, summary, initialDonorCount] = await Promise.all([
-    getSessionUser(),
-    queryPublicStock({
-      bloodGroup: initialGroup,
-      origin: initialOrigin,
-      maxDistanceKm: initialRadiusKm,
-      state: matchedState,
-      district: effectiveDistrict,
-      includeHistoricDirectory: true,
-      sortBy: "distance",
-      maxCentres: 80,
-    }),
-    summarizeVerifiedCentresFromOrigin(
-      initialOrigin,
-      initialRadiusKm,
-      effectiveDistrict,
-      {
-        stateFilter: matchedState,
+  const [user, initialResults, summary, initialDonorCount, initialPublicDonors] =
+    await Promise.all([
+      getSessionUser(),
+      queryPublicStock({
+        bloodGroup: initialGroup,
+        origin: initialOrigin,
+        maxDistanceKm: initialRadiusKm,
+        state: matchedState,
+        district: effectiveDistrict,
         includeHistoricDirectory: true,
-      }
-    ),
-    countAvailableCompatibleDonors({
-      origin: initialOrigin,
-      maxDistanceKm: initialRadiusKm,
-      bloodGroup: initialGroup,
-    }),
-  ]);
+        sortBy: "distance",
+        maxCentres: 80,
+      }),
+      summarizeVerifiedCentresFromOrigin(
+        initialOrigin,
+        initialRadiusKm,
+        effectiveDistrict,
+        {
+          stateFilter: matchedState,
+          includeHistoricDirectory: true,
+        }
+      ),
+      countAvailableCompatibleDonors({
+        origin: initialOrigin,
+        maxDistanceKm: initialRadiusKm,
+        bloodGroup: initialGroup,
+      }),
+      queryPublicDonors({
+        origin: initialOrigin,
+        maxDistanceKm: initialRadiusKm,
+        bloodGroup: initialGroup,
+      }),
+    ]);
 
   const initialUnmapped =
     matchedState || effectiveDistrict
@@ -137,8 +145,18 @@ export default async function FindBloodPage({
   return (
     <>
       <SiteHeader user={user} />
-      <main id="main-content" className="bc-container flex-1 py-8 md:py-12">
-        <FindBloodClient
+      <main id="main-content" className="bc-container flex-1 py-8 md:py-12 space-y-10">
+        <FindBloodNearbyPanel
+          initialOrigin={initialOrigin}
+          initialGroup={initialGroup ?? ""}
+          initialRadiusKm={initialRadiusKm}
+          initialDonors={initialPublicDonors}
+          initialCentres={initialResults}
+          isAuthenticated={Boolean(user)}
+        />
+
+        <div className="border-t border-[#E2E8F0] pt-8">
+          <FindBloodClient
           initialGroup={initialGroup ?? ""}
           initialState={matchedState ?? ""}
           initialDistrict={effectiveDistrict ?? ""}
@@ -163,11 +181,12 @@ export default async function FindBloodPage({
             retainedCount: OGD_SOURCE_META.retainedCount,
             statesCount: OGD_SOURCE_META.statesCount,
           }}
-          initialDonorCount={initialDonorCount}
-          actionHref={actionHref}
-          actionLabel={actionLabel}
-          isDemoMode={getBackendMode() === "demo"}
-        />
+            initialDonorCount={initialDonorCount}
+            actionHref={actionHref}
+            actionLabel={actionLabel}
+            isDemoMode={getBackendMode() === "demo"}
+          />
+        </div>
       </main>
       <SiteFooter />
     </>

@@ -463,9 +463,27 @@ export function PatientDashboardClient({
             </div>
 
             <div className="space-y-2.5">
-              <label htmlFor="req-component" className="block text-[14px] font-semibold text-[#172033]">
-                Required Blood Component <span className="text-[#C8102E]">*</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="req-component" className="block text-[14px] font-semibold text-[#172033]">
+                  Blood Component Required <span className="text-[#C8102E]">*</span>
+                </label>
+                <span className="text-[12px] font-medium text-[#8B0015]">
+                  Select the exact component specified by your hospital or doctor.
+                </span>
+              </div>
+              <select
+                id="req-component"
+                required
+                value={bloodComponent}
+                onChange={(e) => setBloodComponent(e.target.value as BloodComponent)}
+                className="bc-input"
+              >
+                {BLOOD_COMPONENTS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {BLOOD_COMPONENTS.map((comp) => {
                   const selected = bloodComponent === comp.id;
@@ -474,6 +492,7 @@ export function PatientDashboardClient({
                       key={comp.id}
                       type="button"
                       onClick={() => setBloodComponent(comp.id)}
+                      title={comp.description}
                       className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all cursor-pointer ${
                         selected
                           ? "border-[#C8102E] bg-[#FFF1F2] shadow-sm"
@@ -481,39 +500,34 @@ export function PatientDashboardClient({
                       }`}
                     >
                       <span
-                        className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-extrabold text-white"
+                        className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-extrabold text-white"
                         style={{ backgroundColor: comp.fluidColor }}
                         aria-hidden="true"
                       >
-                        {comp.shortLabel.slice(0, 2).toUpperCase()}
+                        {comp.shortLabel.slice(0, 3).toUpperCase()}
                       </span>
-                      <span className="min-w-0">
-                        <span className="block text-[13px] font-bold text-[#172033] leading-snug">
-                          {comp.shortLabel}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1 text-[12px] font-bold text-[#172033] leading-snug">
+                          <span>{comp.shortLabel}</span>
+                          <span
+                            className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-[#94A3B8] text-[9px] text-[#475569]"
+                            aria-hidden="true"
+                          >
+                            i
+                          </span>
                         </span>
                         <span className="block text-[11px] text-[#526074] leading-tight mt-0.5">
-                          {comp.storageNote}
+                          {comp.description}
                         </span>
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <select
-                id="req-component"
-                value={bloodComponent}
-                onChange={(e) => setBloodComponent(e.target.value as BloodComponent)}
-                className="bc-input sr-only"
-                aria-label="Required Blood Component"
-              >
-                {BLOOD_COMPONENTS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[12px] text-[#526074]">
-                {BLOOD_COMPONENTS.find((c) => c.id === bloodComponent)?.compatibilityRule}
+              <p className="rounded-xl bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#475569]">
+                <strong>Preliminary guidance:</strong>{" "}
+                {BLOOD_COMPONENTS.find((c) => c.id === bloodComponent)?.compatibilityRule}{" "}
+                Not every donor can donate every component; medical staff always confirm final compatibility.
               </p>
               {bloodComponent === "other" && (
                 <input
@@ -521,7 +535,7 @@ export function PatientDashboardClient({
                   required
                   value={bloodComponentOther}
                   onChange={(e) => setBloodComponentOther(e.target.value)}
-                  placeholder="Specify blood component (e.g. Washed RBCs, Irradiated PRBC)"
+                  placeholder="Specify blood component or confirm with hospital"
                   className="bc-input"
                 />
               )}

@@ -9,13 +9,17 @@ import {
   sanitizeResponseForViewer,
 } from "../src/lib/domain/matching";
 import {
-  BLOOD_GROUPS,
+  BLOOD_COMPONENTS,
   MANDYA_CENTER,
   decodeBloodGroupParam,
   findPlaceByName,
+  haversineKm,
   isComponentCompatible,
   isWithinKarnataka,
 } from "../src/lib/domain/blood";
+import { splitIntoSpeechSegments } from "../src/lib/domain/speech";
+import { buildFindBloodDemoDataset, DEMO_MANDYA_CENTER } from "../src/lib/demo/find-blood-demo";
+import { queryPublicDonors } from "../src/lib/services/stock-service";
 import { evaluatePreCheck } from "../src/lib/domain/eligibility";
 import { generateCertificatePdf } from "../src/lib/services/certificate-pdf";
 import { runMatchingForRequest, runScheduledEscalationAndExpiry } from "../src/lib/services/matching-service";
@@ -588,5 +592,70 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     );
     assert.equal(afterFulfilled.sharedContactPhone, undefined);
     assert.equal(afterFulfilled.sharedContactEmail, undefined);
+  });
+
+  it("13. Eligibility voice splitter: preserves every word sequentially on long questions", () => {
+    const longQ =
+      "Have you had surgery, tattoo, piercing or acupuncture in the past 6 months? Please confirm honestly with your blood centre medical officer before donating blood, because safety matters for both you and the patient.";
+    const segments = splitIntoSpeechSegments(longQ, 80);
+    assert.ok(segments.length >= 3);
+    assert.ok(segments.every((s) => s.length <= 80));
+    assert.equal(segments.join(" "), longQ);
+  });
+
+  it("14. Find Blood Demo Mode: exact 2/5/10/15/25/50 km counts for B+ (1/2/3/3/4/5) & 20+ donors", () => {
+    const ds = buildFindBloodDemoDataset(DEMO_MANDYA_CENTER);
+    assert.ok(ds.donors.length >= 20, `Expected >=20 demo donors, got ${ds.donors.length}`);
+    assert.equal(ds.bloodBanks.length, 5);
+    assert.equal(ds.hospitals.length, 5);
+
+    const bPos = ds.donors.filter((d) => d.bloodGroup === "B+");
+    assert.equal(bPos.length, 5, "Must contain strictly 5 B+ test donors");
+
+    const countAt = (km: number) =>
+      bPos.filter((d) => haversineKm(DEMO_MANDYA_CENTER, d.approxLocation) <= km).length;
+
+    assert.equal(countAt(2), 1);
+    assert.equal(countAt(5), 2);
+    assert.equal(countAt(10), 3);
+    assert.equal(countAt(15), 3);
+    assert.equal(countAt(25), 4);
+    assert.equal(countAt(50), 5);
+
+    // Check around a custom GPS coordinate (Bengaluru)
+    const blr = { lat: 12.9716, lng: 77.5946 };
+    const dsBlr = buildFindBloodDemoDataset(blr, "Bengaluru Demo");
+    const bPosBlr = dsBlr.donors.filter((d) => d.bloodGroup === "B+");
+    assert.equal(bPosBlr.filter((d) => haversineKm(blr, d.approxLocation) <= 2).length, 1);
+    assert.equal(bPosBlr.filter((d) => haversineKm(blr, d.approxLocation) <= 50).length, 5);
+  });
+
+  it("15. Blood components (RDP/SDP), + decoding & privacy-safe public donor discovery", async () => {
+    const ids = BLOOD_COMPONENTS.map((c) => c.id);
+    assert.ok(ids.includes("whole_blood"));
+    assert.ok(ids.includes("prbc"));
+    assert.ok(ids.includes("ffp"));
+    assert.ok(ids.includes("rdp"));
+    assert.ok(ids.includes("sdp"));
+    assert.ok(ids.includes("cryoprecipitate"));
+    assert.ok(ids.includes("other"));
+
+    assert.equal(decodeBloodGroupParam("A "), "A+");
+    assert.equal(decodeBloodGroupParam("B+"), "B+");
+
+    const pub = await queryPublicDonors({
+      origin: MANDYA_CENTER,
+      maxDistanceKm: 100,
+    });
+    assert.ok(pub.length > 0);
+    for (const d of pub) {
+      assert.equal("phone" in d, false);
+      assert.equal("email" in d, false);
+      assert.ok(
+        d.availabilityState === "available_now" ||
+          d.availabilityState === "confirmation_required" ||
+          d.availabilityState === "unavailable"
+      );
+    }
   });
 });

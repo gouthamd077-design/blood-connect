@@ -335,6 +335,7 @@ export class SupabaseDataStore implements BloodConnectStore {
     availableUnits: number | null;
     reservedUnits: number;
     issuedUnits: number;
+    componentStocks?: import("../types").ComponentStockMap | null;
     expectedVersion: number;
     updatedByUid: string;
     updatedByName: string;
@@ -359,6 +360,7 @@ export class SupabaseDataStore implements BloodConnectStore {
           available_units: params.availableUnits,
           reserved_units: params.reservedUnits,
           issued_units: params.issuedUnits,
+          component_stocks: params.componentStocks ?? null,
           version: 1,
           updated_by_uid: params.updatedByUid,
           updated_by_name: params.updatedByName,
@@ -377,17 +379,22 @@ export class SupabaseDataStore implements BloodConnectStore {
       return mapStock(data);
     }
 
+    const patch: Record<string, unknown> = {
+      available_units: params.availableUnits,
+      reserved_units: params.reservedUnits,
+      issued_units: params.issuedUnits,
+      version: params.expectedVersion + 1,
+      updated_by_uid: params.updatedByUid,
+      updated_by_name: params.updatedByName,
+      last_updated_at: nowIso,
+    };
+    if (params.componentStocks !== undefined) {
+      patch.component_stocks = params.componentStocks;
+    }
+
     const { data, error } = await this.sb()
       .from("bc_blood_stock")
-      .update({
-        available_units: params.availableUnits,
-        reserved_units: params.reservedUnits,
-        issued_units: params.issuedUnits,
-        version: params.expectedVersion + 1,
-        updated_by_uid: params.updatedByUid,
-        updated_by_name: params.updatedByName,
-        last_updated_at: nowIso,
-      })
+      .update(patch)
       .eq("id", id)
       .eq("version", params.expectedVersion)
       .select("*")
@@ -1028,6 +1035,7 @@ function mapStock(d: any): BloodStockEntry {
     availableUnits: d.available_units,
     reservedUnits: d.reserved_units,
     issuedUnits: d.issued_units,
+    componentStocks: d.component_stocks ?? null,
     version: d.version,
     updatedByUid: d.updated_by_uid,
     updatedByName: d.updated_by_name,

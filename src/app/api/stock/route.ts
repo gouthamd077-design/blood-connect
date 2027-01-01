@@ -83,6 +83,7 @@ export async function PUT(request: Request) {
       availableUnits: parsed.data.availableUnits,
       reservedUnits: parsed.data.reservedUnits,
       issuedUnits: parsed.data.issuedUnits,
+      componentStocks: parsed.data.componentStocks,
       expectedVersion: parsed.data.expectedVersion,
       updatedByUid: user.uid,
       updatedByName: user.displayName,

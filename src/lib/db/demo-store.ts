@@ -231,6 +231,7 @@ export class DemoDataStore implements BloodConnectStore {
     availableUnits: number | null;
     reservedUnits: number;
     issuedUnits: number;
+    componentStocks?: import("../types").ComponentStockMap | null;
     expectedVersion: number;
     updatedByUid: string;
     updatedByName: string;
@@ -260,6 +261,10 @@ export class DemoDataStore implements BloodConnectStore {
       availableUnits: params.availableUnits,
       reservedUnits: params.reservedUnits,
       issuedUnits: params.issuedUnits,
+      componentStocks:
+        params.componentStocks !== undefined
+          ? params.componentStocks
+          : existing?.componentStocks ?? null,
       version: currentVersion + 1,
       updatedByUid: params.updatedByUid,
       updatedByName: params.updatedByName,

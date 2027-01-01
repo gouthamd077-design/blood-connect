@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Clock, RefreshCw, ShieldAlert } from "lucide-react";
 import {
@@ -29,16 +29,50 @@ export function InstitutionDashboardClient({
   initialRequests: BloodRequest[];
   initialDonations: DonationRecord[];
 }) {
+  const COMPONENT_KEYS = [
+    ["whole_blood", "Whole"],
+    ["prbc", "PRBC"],
+    ["ffp", "FFP"],
+    ["rdp", "RDP"],
+    ["sdp", "SDP"],
+    ["cryoprecipitate", "Cryo"],
+  ] as const;
+
   const [stock, setStock] = useState(initialStock);
+  const [expandedStockGroup, setExpandedStockGroup] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<
-    Record<string, { avail: string; res: string; iss: string }>
+    Record<
+      string,
+      {
+        avail: string;
+        res: string;
+        iss: string;
+        components: Record<string, string>;
+      }
+    >
   >(() => {
-    const map: Record<string, { avail: string; res: string; iss: string }> = {};
+    const map: Record<
+      string,
+      { avail: string; res: string; iss: string; components: Record<string, string> }
+    > = {};
     for (const s of initialStock) {
+      const components: Record<string, string> = {};
+      for (const [key] of [
+        ["whole_blood"],
+        ["prbc"],
+        ["ffp"],
+        ["rdp"],
+        ["sdp"],
+        ["cryoprecipitate"],
+      ]) {
+        const val = s.componentStocks?.[key as keyof NonNullable<typeof s.componentStocks>];
+        components[key] = val === null || val === undefined ? "" : String(val);
+      }
       map[s.bloodGroup] = {
         avail: s.availableUnits === null ? "" : String(s.availableUnits),
         res: String(s.reservedUnits),
         iss: String(s.issuedUnits),
+        components,
       };
     }
     return map;
@@ -119,12 +153,21 @@ export function InstitutionDashboardClient({
     if (res.ok) {
       const data = (await res.json()) as { stock: BloodStockEntry[] };
       setStock(data.stock);
-      const next: Record<string, { avail: string; res: string; iss: string }> = {};
+      const next: Record<
+        string,
+        { avail: string; res: string; iss: string; components: Record<string, string> }
+      > = {};
       for (const s of data.stock) {
+        const components: Record<string, string> = {};
+        for (const [key] of COMPONENT_KEYS) {
+          const val = s.componentStocks?.[key];
+          components[key] = val === null || val === undefined ? "" : String(val);
+        }
         next[s.bloodGroup] = {
           avail: s.availableUnits === null ? "" : String(s.availableUnits),
           res: String(s.reservedUnits),
           iss: String(s.issuedUnits),
+          components,
         };
       }
       setDrafts(next);
@@ -141,6 +184,11 @@ export function InstitutionDashboardClient({
     const availableUnits = d.avail.trim() === "" ? null : Number(d.avail);
     const reservedUnits = Number(d.res || 0);
     const issuedUnits = Number(d.iss || 0);
+    const componentStocks: Record<string, number | null> = {};
+    for (const [key] of COMPONENT_KEYS) {
+      const rawVal = (d.components?.[key] ?? "").trim();
+      componentStocks[key] = rawVal === "" ? null : Number(rawVal);
+    }
 
     try {
       const res = await fetch("/api/stock", {
@@ -151,6 +199,7 @@ export function InstitutionDashboardClient({
           availableUnits,
           reservedUnits,
           issuedUnits,
+          componentStocks,
           expectedVersion: row.version,
         }),
       });
@@ -340,9 +389,12 @@ export function InstitutionDashboardClient({
                       avail: "",
                       res: "0",
                       iss: "0",
+                      components: {},
                     };
+                    const isExpanded = expandedStockGroup === row.bloodGroup;
                     return (
-                      <tr key={row.bloodGroup}>
+                      <React.Fragment key={row.bloodGroup}>
+                      <tr>
                         <td className="py-3 pr-3 font-extrabold text-[16px] text-[#BE2142]">
                           {formatBloodGroup(row.bloodGroup)}
                         </td>
@@ -401,7 +453,16 @@ export function InstitutionDashboardClient({
                         <td className="py-3 pr-3 text-[12px] text-[#526074]">
                           v{row.version}
                         </td>
-                        <td className="py-3">
+                        <td className="py-3 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedStockGroup(isExpanded ? null : row.bloodGroup)
+                            }
+                            className="bc-btn-neutral !min-h-[40px] !px-3 !text-[12px]"
+                          >
+                            {isExpanded ? "Hide parts" : "Components"}
+                          </button>
                           <button
                             type="button"
                             disabled={busyKey === row.bloodGroup}
@@ -412,6 +473,42 @@ export function InstitutionDashboardClient({
                           </button>
                         </td>
                       </tr>
+                      {isExpanded && (
+                        <tr className="bg-[#F8FAFC]">
+                          <td colSpan={7} className="px-3 py-3">
+                            <p className="mb-2 text-[12px] font-semibold text-[#475569]">
+                              Component-wise stock for {formatBloodGroup(row.bloodGroup)} (leave blank if unreported — never auto-filled):
+                            </p>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                              {COMPONENT_KEYS.map(([key, label]) => (
+                                <label key={key} className="block text-[11px] font-bold text-[#334155]">
+                                  {label}
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    placeholder="—"
+                                    value={d.components?.[key] ?? ""}
+                                    onChange={(e) =>
+                                      setDrafts((p) => ({
+                                        ...p,
+                                        [row.bloodGroup]: {
+                                          ...d,
+                                          components: {
+                                            ...d.components,
+                                            [key]: e.target.value,
+                                          },
+                                        },
+                                      }))
+                                    }
+                                    className="bc-input mt-1 !min-h-[38px] !px-2 text-[13px]"
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>

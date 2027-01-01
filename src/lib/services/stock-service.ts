@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { getStore } from "../db";
 import {
   OGD_SOURCE_META,
@@ -11,12 +12,19 @@ import {
   MANDYA_CENTER,
   findDistrictByName,
   haversineKm,
+  isComponentCompatible,
   isRbcCompatible,
   resolveDistrictForPlace,
 } from "../domain/blood";
 import { isAvailabilityFresh, isIntervalEligible } from "../domain/matching";
-import { getBackendMode, getEscalationTimings } from "../env";
-import type { BloodGroup, GeoPoint, PublicStockResult } from "../types";
+import { getBackendMode, getEscalationTimings, getSessionSecret } from "../env";
+import type {
+  BloodComponent,
+  BloodGroup,
+  GeoPoint,
+  PublicDonorResult,
+  PublicStockResult,
+} from "../types";
 
 export interface UnmappedDirectoryCentre {
   institutionId: string;
@@ -138,6 +146,7 @@ export async function queryPublicStock(params: {
         availableUnits,
         reservedUnits: entry?.reservedUnits ?? 0,
         issuedUnits: entry?.issuedUnits ?? 0,
+        componentStocks: entry?.componentStocks ?? null,
         lastUpdatedAt,
         freshnessState: classifyStockFreshness({
           verified,
@@ -476,4 +485,112 @@ export async function countAvailableCompatibleDonors(params: {
     count += 1;
   }
   return count;
+}
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+function fuzzPublicDonorLocation(actual: GeoPoint, donorUid: string): GeoPoint {
+  const digest = crypto
+    .createHmac("sha256", getSessionSecret())
+    .update(`public_donor_fuzz:${donorUid}`)
+    .digest();
+  const angleRad = ((digest[0]! / 255) * 360 * Math.PI) / 180;
+  const distKm = 0.35 + (digest[1]! / 255) * 0.4; // 350–750 m privacy offset
+  const latOffset = (distKm / 111.32) * Math.cos(angleRad);
+  const lngOffset =
+    (distKm / (111.32 * Math.max(0.2, Math.cos((actual.lat * Math.PI) / 180)))) *
+    Math.sin(angleRad);
+  return {
+    lat: Number((actual.lat + latOffset).toFixed(4)),
+    lng: Number((actual.lng + lngOffset).toFixed(4)),
+  };
+}
+
+function toFirstNameLastInitial(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "Donor";
+  if (parts.length === 1) return parts[0]!;
+  return `${parts[0]!} ${parts[parts.length - 1]!.charAt(0).toUpperCase()}.`;
+}
+
+/**
+ * Privacy-safe public donor discovery for Find Blood (real DB records only).
+ * - Never exposes raw phone numbers, emails, UIDs, or exact residential coordinates.
+ * - Does NOT restrict by district boundary when a donor is physically inside `maxDistanceKm`.
+ * - Weekly reconfirmation rule: >7 days without confirmation -> "confirmation_required".
+ */
+export async function queryPublicDonors(params: {
+  origin: GeoPoint;
+  maxDistanceKm?: number;
+  bloodGroup?: BloodGroup | null;
+  component?: BloodComponent | null;
+  now?: Date;
+}): Promise<PublicDonorResult[]> {
+  const donors = await getStore().listDonorProfiles();
+  const now = params.now ?? new Date();
+  const isDemo = getBackendMode() === "demo";
+  const output: PublicDonorResult[] = [];
+
+  for (const donor of donors) {
+    // Only show donors who explicitly opted into discovery
+    if (!donor.locationConsent || !donor.notificationOptIn) continue;
+
+    // Exclude temporarily deferred donors from active matching
+    if (donor.screeningStatus === "possible_temporary_deferral") continue;
+
+    const distanceKm = haversineKm(params.origin, donor.location);
+    if (params.maxDistanceKm !== undefined && distanceKm > params.maxDistanceKm) {
+      continue;
+    }
+
+    if (params.bloodGroup) {
+      const compat = params.component
+        ? isComponentCompatible(donor.bloodGroup, params.bloodGroup, params.component) ||
+          donor.bloodGroup === params.bloodGroup
+        : isRbcCompatible(donor.bloodGroup, params.bloodGroup);
+      if (!compat) continue;
+    }
+
+    const intervalOk = isIntervalEligible(donor, now);
+    const confirmedMs = donor.availabilityConfirmedAt
+      ? new Date(donor.availabilityConfirmedAt).getTime()
+      : 0;
+    const within7Days =
+      Number.isFinite(confirmedMs) &&
+      confirmedMs > 0 &&
+      now.getTime() - confirmedMs < SEVEN_DAYS_MS;
+
+    let availabilityState: PublicDonorResult["availabilityState"];
+    if (!donor.available || donor.pausedByDonor || !intervalOk) {
+      availabilityState = "unavailable";
+    } else if (within7Days && donor.screeningStatus === "basic_criteria_satisfied") {
+      availabilityState = "available_now";
+    } else {
+      availabilityState = "confirmation_required";
+    }
+
+    const publicId = crypto
+      .createHmac("sha256", getSessionSecret())
+      .update(`public_donor_id:${donor.uid}`)
+      .digest("hex")
+      .slice(0, 12);
+
+    output.push({
+      id: publicId,
+      displayName: toFirstNameLastInitial(donor.name),
+      bloodGroup: donor.bloodGroup,
+      locality: donor.locality || donor.city,
+      approxLocation: fuzzPublicDonorLocation(donor.location, donor.uid),
+      distanceKm: Number(distanceKm.toFixed(1)),
+      availabilityState,
+      lastConfirmedAt: donor.availabilityConfirmedAt ?? null,
+      donationPreference: donor.lastDonationType
+        ? donor.lastDonationType.replace(/_/g, " ")
+        : "Voluntary donor (hospital confirms component)",
+      lastDonationDate: donor.lastDonationDate ?? null,
+      isDemoData: isDemo,
+    });
+  }
+
+  return output.sort((a, b) => a.distanceKm - b.distanceKm);
 }
