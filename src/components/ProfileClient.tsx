@@ -83,7 +83,6 @@ export function ProfileClient({
     { href: "/eligibility", label: "Eligibility Criteria Check", Icon: ShieldCheck },
     { href: "/dashboard/donor", label: `Donation Certificates (${certificateCount})`, Icon: Award },
     { href: "/camps", label: `Registered Donation Camps (${campRegistrations.length})`, Icon: Calendar },
-    { href: "/blood-banks", label: `Saved Blood Banks (${savedBanks.length})`, Icon: Bookmark },
     { href: "/notifications", label: "Notification Settings & Alerts", Icon: MapPin },
     { href: "/privacy", label: "Privacy & Contact Preferences", Icon: ShieldCheck },
     { href: "/faq", label: "Help & Support (FAQ)", Icon: HelpCircle },

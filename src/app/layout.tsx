@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     template: "%s | BloodConnect",
   },
   description:
-    "BloodConnect connects patients with nearby blood donors, hospitals and blood banks through hospital-verified requests and an expanding-radius search system (5 km → 10 km → 25 km).",
+    "BloodConnect connects patients with nearby blood donors and hospitals through hospital-verified requests and an expanding-radius search system (5 km → 10 km → 25 km).",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,

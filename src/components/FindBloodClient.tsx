@@ -1780,18 +1780,9 @@ export function FindBloodClient({
               </h3>
               <p className="text-[13px] text-[#526074]">
                 We do not invent map pins for centres without coordinates in the
-                source file. Use the directory page or address link to inspect all
-                entries.
+                source file. Use the address link to inspect individual entries.
               </p>
             </div>
-            {appliedState && (
-              <Link
-                href={`/blood-banks?state=${encodeURIComponent(appliedState)}`}
-                className="text-[13px] font-semibold text-[#BE2142] hover:underline"
-              >
-                Open full {appliedState} directory →
-              </Link>
-            )}
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             {unmappedCentres.map((item) => (
@@ -1829,13 +1820,7 @@ export function FindBloodClient({
           </div>
           {unmappedCount > unmappedCentres.length && appliedState && (
             <p className="text-[13px] text-[#526074]">
-              Showing first {unmappedCentres.length} of {unmappedCount}.{" "}
-              <Link
-                href={`/blood-banks?state=${encodeURIComponent(appliedState)}`}
-                className="font-semibold text-[#BE2142] hover:underline"
-              >
-                View all in the directory →
-              </Link>
+              Showing first {unmappedCentres.length} of {unmappedCount}.
             </p>
           )}
         </section>

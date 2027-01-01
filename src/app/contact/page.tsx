@@ -17,7 +17,7 @@ export default async function ContactPage() {
           </h1>
           <p className="mt-2 text-[16px] text-[#526074]">
             Report outdated stock entries, suspected misuse, or share feedback
-            with the Mandya pilot team. For urgent medical needs, contact your
+            with the BloodConnect team. For urgent medical needs, contact your
             hospital directly.
           </p>
           <div className="mt-7">

@@ -2,14 +2,12 @@ import Link from "next/link";
 import {
   ArrowRight,
   BookOpen,
-  Building2,
   Calendar,
   Map,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
-import { OGD_SOURCE_META } from "@/lib/db/ogd-directory";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 
@@ -17,13 +15,6 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Explore BloodConnect" };
 
 const ITEMS = [
-  {
-    href: "/blood-banks",
-    title: "Blood Bank Directory",
-    desc: `Browse ${OGD_SOURCE_META.retainedCount.toLocaleString("en-IN")} directory entries across ${OGD_SOURCE_META.statesCount} Indian States & UTs plus pilot partner stock.`,
-    Icon: Building2,
-    tone: "bg-[#FEF2F2] text-[#DC2626]",
-  },
   {
     href: "/find-blood",
     title: "Expanding-Radius Map Search",
@@ -72,8 +63,8 @@ export default async function ExplorePage() {
             Explore
           </h1>
           <p className="mt-1.5 text-[15px] text-[#64748B]">
-            Quick access to Blood Banks, Donation Camps, Eligibility Pre-Check,
-            and Blood Donation Information.
+            Quick access to Donation Camps, Eligibility Pre-Check, and Blood
+            Donation Information.
           </p>
         </div>
 

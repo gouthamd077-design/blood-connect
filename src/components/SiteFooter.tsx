@@ -10,8 +10,8 @@ export function SiteFooter() {
           <div>
             <BloodConnectLogo href="/" size="sm" />
             <p className="mt-3 max-w-sm text-[15px] text-[#526074]">
-              One coordination platform for families, voluntary donors, hospitals,
-              and blood banks in Mandya, Karnataka.
+              One coordination platform for families, voluntary donors, and
+              hospitals across Karnataka.
             </p>
             <div className="mt-4 inline-flex items-start gap-2 rounded-xl bg-[#F6E4E6] px-3.5 py-2.5 text-[13px] font-medium text-[#751D29]">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -31,11 +31,6 @@ export function SiteFooter() {
               <li>
                 <Link href="/find-blood" className="text-[#19283E] hover:text-[#BE2142]">
                   Find blood
-                </Link>
-              </li>
-              <li>
-                <Link href="/blood-banks" className="text-[#19283E] hover:text-[#BE2142]">
-                  Nearby blood banks
                 </Link>
               </li>
               <li>
@@ -73,7 +68,7 @@ export function SiteFooter() {
             <ul className="mt-3 space-y-2 text-[15px]">
               <li>
                 <Link href="/about" className="text-[#19283E] hover:text-[#BE2142]">
-                  About this pilot
+                  About BloodConnect
                 </Link>
               </li>
               <li>
@@ -101,7 +96,7 @@ export function SiteFooter() {
         </div>
 
         <div className="mt-10 flex flex-col gap-2 border-t border-[#E5E0D8] pt-6 text-[13px] text-[#526074] sm:flex-row sm:items-center sm:justify-between">
-          <p>BloodConnect • Mandya, Karnataka pilot coordination prototype</p>
+          <p>BloodConnect • Karnataka blood donor coordination platform</p>
           <p>
             Medical screening, compatibility testing, and transfusion remain the
             responsibility of licensed healthcare facilities.

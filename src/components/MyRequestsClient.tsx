@@ -85,15 +85,15 @@ export function MyRequestsClient({ requests }: { requests: MyRequestRow[] }) {
             No {tab} requests right now
           </p>
           <p className="mt-1 text-[14px] text-[#64748B]">
-            Need blood urgently? Start a hospital-verified request or search
-            nearby blood banks immediately.
+            Need blood urgently? Start a hospital-verified request with
+            expanding-radius donor matching.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <Link href="/request-blood" className="bc-btn-primary !min-h-[42px] !text-[14px]">
               Request Blood
             </Link>
-            <Link href="/blood-banks" className="bc-btn-neutral !min-h-[42px] !text-[14px]">
-              Search Blood Banks
+            <Link href="/find-blood" className="bc-btn-neutral !min-h-[42px] !text-[14px]">
+              Find Blood
             </Link>
           </div>
         </div>

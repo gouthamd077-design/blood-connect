@@ -21,14 +21,14 @@ export default async function MyRequestsPage() {
             </h1>
             <p className="text-[14px] text-[#64748B]">
               Sign in to view your active, pending, completed, and cancelled blood
-              requests. Public blood bank search stays available without signing in.
+              requests.
             </p>
             <div className="flex flex-wrap justify-center gap-3">
               <Link href="/login?next=/my-requests" className="bc-btn-primary">
                 Sign In
               </Link>
-              <Link href="/blood-banks" className="bc-btn-neutral">
-                Search Blood Banks
+              <Link href="/find-blood" className="bc-btn-neutral">
+                Find Blood
               </Link>
             </div>
           </div>

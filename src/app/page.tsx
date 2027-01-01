@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Bell,
-  Building2,
   Calendar,
   Droplet,
   ExternalLink,
@@ -15,7 +14,6 @@ import {
 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
-import { OGD_SOURCE_META } from "@/lib/db/ogd-directory";
 import { formatBloodGroup, getBloodComponentLabel } from "@/lib/domain/blood";
 import { getGreetingByHour } from "@/lib/i18n/translations";
 import { listUpcomingCamps } from "@/lib/services/camps-service";
@@ -45,11 +43,11 @@ export default async function HomePage() {
   const verifiedHospitals = institutions.filter(
     (i) => i.verificationStatus === "verified" && i.type === "hospital"
   );
-  const verifiedBloodBanks = institutions.filter(
-    (i) => i.verificationStatus === "verified" && i.type === "blood_bank"
-  );
   const completedDonations = donations.filter((d) => d.status === "verified").length;
   const fulfilledRequests = allRequests.filter((r) => r.status === "fulfilled").length;
+  const activeVerifiedCount = allRequests.filter(
+    (r) => r.status === "matching" || r.status === "in_progress"
+  ).length;
 
   // My active requests (prioritising critical/emergency first, hidden when empty)
   const myActiveRequests = user
@@ -93,9 +91,9 @@ export default async function HomePage() {
       sublabel: "Approved in BloodConnect",
     },
     {
-      label: "Blood Banks Listed",
-      value: verifiedBloodBanks.length + OGD_SOURCE_META.retainedCount,
-      sublabel: `${OGD_SOURCE_META.statesCount} States & UTs directory`,
+      label: "Active Verified Requests",
+      value: activeVerifiedCount,
+      sublabel: "Hospital-approved & matching",
     },
     {
       label: "Completed Donations & Fulfilled",
@@ -157,15 +155,16 @@ export default async function HomePage() {
             <div className="space-y-3">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#B91C1C] shadow-sm">
                 <Radar className="h-3.5 w-3.5 text-[#DC2626]" aria-hidden="true" />
-                Hybrid Stock + Expanding Radius (5 → 10 → 25 km)
+                Hospital-Verified + Expanding Radius (5 → 10 → 25 km)
               </span>
               <h2 className="text-[28px] font-extrabold leading-[1.15] tracking-[-0.025em] text-[#0F172A] sm:text-[38px]">
                 Find Blood. Connect Donors.{" "}
                 <span className="text-[#DC2626]">Save Lives.</span>
               </h2>
               <p className="max-w-xl text-[15px] leading-relaxed text-[#475569]">
-                Search nearby blood banks, connect with available donors and
-                track hospital-verified blood requests from one platform.
+                Connect with nearby voluntary donors and track
+                hospital-verified blood requests with an expanding search radius
+                from one platform.
               </p>
             </div>
             <div className="hidden lg:block">
@@ -182,7 +181,7 @@ export default async function HomePage() {
           <h2 id="primary-services-heading" className="sr-only">
             Primary Services
           </h2>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
             {/* CARD 1 — REQUEST BLOOD (Most prominent) */}
             <Link
               href="/request-blood"
@@ -196,7 +195,7 @@ export default async function HomePage() {
                   Request Blood
                 </p>
                 <p className="mt-1 text-[12px] text-white/90 sm:text-[13px]">
-                  Find blood banks and nearby available donors.
+                  Raise a verified request and reach nearby available donors.
                 </p>
               </div>
             </Link>
@@ -219,25 +218,7 @@ export default async function HomePage() {
               </div>
             </Link>
 
-            {/* CARD 3 — BLOOD BANKS */}
-            <Link
-              href="/blood-banks"
-              className="group flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#DC2626] sm:p-6"
-            >
-              <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
-                <Building2 className="h-6 w-6" aria-hidden="true" />
-              </div>
-              <div className="mt-4">
-                <p className="text-[15px] font-extrabold uppercase tracking-wide text-[#0F172A] sm:text-[17px]">
-                  Blood Banks
-                </p>
-                <p className="mt-1 text-[12px] text-[#64748B] sm:text-[13px]">
-                  Check blood stock and locate nearby blood banks.
-                </p>
-              </div>
-            </Link>
-
-            {/* CARD 4 — DONATION CAMPS */}
+            {/* CARD 3 — DONATION CAMPS */}
             <Link
               href="/camps"
               className="group flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#16A34A] sm:p-6"
@@ -254,36 +235,6 @@ export default async function HomePage() {
                 </p>
               </div>
             </Link>
-          </div>
-
-          {/* Interactive Mandya Demo Callout */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FDBA74] bg-[linear-gradient(90deg,#FFF7ED_0%,#FEF2F2_100%)] px-5 py-4">
-            <div className="space-y-0.5">
-              <span className="inline-flex rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white">
-                Demo Mode · Fictional Mandya Data
-              </span>
-              <p className="text-[15px] font-extrabold text-[#0F172A]">
-                Explore the Interactive Mandya Donor Map (5 → 10 → 25 km)
-              </p>
-              <p className="text-[13px] text-[#475569]">
-                4 fictional donors, 3 blood banks, 2 hospitals, 2 camps, simple
-                blood component cards &amp; role switcher — no login required.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Link
-                href="/demo?step=6"
-                className="bc-btn-primary !min-h-[42px] !px-4 !text-[13px]"
-              >
-                Open Interactive Map
-              </Link>
-              <Link
-                href="/demo?role=donor"
-                className="bc-btn-neutral !min-h-[42px] !px-4 !text-[13px]"
-              >
-                Try Donor View
-              </Link>
-            </div>
           </div>
         </section>
 
@@ -449,7 +400,7 @@ export default async function HomePage() {
             {[
               { n: "1", t: "Submit a blood request", d: "Add hospital, blood group, component, and units.", Icon: Droplet },
               { n: "2", t: "Hospital verifies requirement", d: "Only authorised hospitals trigger donor alerts.", Icon: ShieldCheck },
-              { n: "3", t: "Search banks & nearby donors", d: "Hybrid inventory + 5 → 10 → 25 km matching.", Icon: Radar },
+              { n: "3", t: "Match nearby donors", d: "Automatic expanding-radius search: 5 → 10 → 25 km.", Icon: Radar },
               { n: "4", t: "Coordinate & complete", d: "Hospital confirms safe completion & closes alerts.", Icon: UserCheck },
             ].map(({ n, t, d, Icon }) => (
               <div key={n} className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">

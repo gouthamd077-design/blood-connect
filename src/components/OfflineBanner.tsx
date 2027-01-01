@@ -58,8 +58,8 @@ export function OfflineBanner({ demoMode = false }: { demoMode?: boolean }) {
           role="note"
           className="border-b border-[#E8D2A3] bg-[#FDF2DC] px-4 py-1.5 text-center text-[13px] font-medium text-[#734809]"
         >
-          Fictional demo environment for Mandya pilot evaluation — records shown
-          are simulated and not live hospital stock.
+          Demo environment — records shown are simulated and not live hospital
+          stock.
         </div>
       )}
       {offline && (

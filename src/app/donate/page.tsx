@@ -56,7 +56,7 @@ export default async function DonateBloodPage() {
             </Link>
 
             <Link
-              href="/demo?role=donor"
+              href={isDonor ? "/dashboard/donor" : "/#verified-emerg-heading"}
               className="group flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#16A34A] hover:shadow-md"
             >
               <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F0FDF4] text-[#16A34A]">
@@ -67,12 +67,12 @@ export default async function DonateBloodPage() {
                   View Nearby Requests
                 </h2>
                 <p className="mt-1.5 text-[14px] text-[#64748B]">
-                  See how emergency requests and weekly availability check-ins
-                  look in the interactive Mandya Demo.
+                  Browse hospital-verified emergency requests that need
+                  compatible voluntary donors.
                 </p>
               </div>
               <span className="mt-4 text-[13px] font-bold text-[#15803D]">
-                Open Donor View (Demo) →
+                See Verified Requests →
               </span>
             </Link>
 
