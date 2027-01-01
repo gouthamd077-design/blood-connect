@@ -13,12 +13,10 @@ import {
   MANDYA_CENTER,
   decodeBloodGroupParam,
   findPlaceByName,
-  haversineKm,
   isComponentCompatible,
   isWithinKarnataka,
 } from "../src/lib/domain/blood";
 import { splitIntoSpeechSegments } from "../src/lib/domain/speech";
-import { buildFindBloodDemoDataset, DEMO_MANDYA_CENTER } from "../src/lib/demo/find-blood-demo";
 import { queryPublicDonors } from "../src/lib/services/stock-service";
 import { evaluatePreCheck } from "../src/lib/domain/eligibility";
 import { generateCertificatePdf } from "../src/lib/services/certificate-pdf";
@@ -603,31 +601,73 @@ describe("BloodConnect PRD v2.0 Acceptance Tests", () => {
     assert.equal(segments.join(" "), longQ);
   });
 
-  it("14. Find Blood Demo Mode: exact 2/5/10/15/25/50 km counts for B+ (1/2/3/3/4/5) & 20+ donors", () => {
-    const ds = buildFindBloodDemoDataset(DEMO_MANDYA_CENTER);
-    assert.ok(ds.donors.length >= 20, `Expected >=20 demo donors, got ${ds.donors.length}`);
-    assert.equal(ds.bloodBanks.length, 5);
-    assert.equal(ds.hospitals.length, 5);
+  it("14. Two-way donor sync: 4 km donor absent at 2 km, present at 5/10 km, excluded for self, reacts to availability toggle", async () => {
+    const now = new Date();
+    // Create a fresh B+ donor ~4.0 km north of Mandya center (12.5218 + 4/111.32)
+    const donorUid = "usr_sync_test_bpos";
+    await store.saveUser({
+      uid: donorUid,
+      email: "sync.bpos@example.com",
+      displayName: "Sync Test Donor",
+      role: "donor",
+      authProvider: "password",
+      onboardingComplete: true,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    });
+    const donorProfile = {
+      uid: donorUid,
+      name: "Sync Test Donor",
+      email: "sync.bpos@example.com",
+      phone: "+91 90000 99001",
+      bloodGroup: "B+" as const,
+      city: "Mandya",
+      locality: "Mandya North",
+      location: { lat: MANDYA_CENTER.lat + 4.0 / 111.32, lng: MANDYA_CENTER.lng },
+      locationConsent: true,
+      preferredContact: "phone" as const,
+      available: true,
+      availabilityConfirmedAt: now.toISOString(),
+      availabilityExpiresAt: new Date(now.getTime() + 24 * 3600_000).toISOString(),
+      pausedByDonor: false,
+      screeningStatus: "basic_criteria_satisfied" as const,
+      notificationOptIn: true,
+      pushEnabled: false,
+      achievementsPublic: false,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    await store.saveDonorProfile(donorProfile);
 
-    const bPos = ds.donors.filter((d) => d.bloodGroup === "B+");
-    assert.equal(bPos.length, 5, "Must contain strictly 5 B+ test donors");
+    // 2 km -> MUST NOT appear
+    const r2 = await queryPublicDonors({ origin: MANDYA_CENTER, maxDistanceKm: 2, bloodGroup: "B+", now });
+    assert.equal(r2.some((d) => d.displayName === "Sync D."), false);
 
-    const countAt = (km: number) =>
-      bPos.filter((d) => haversineKm(DEMO_MANDYA_CENTER, d.approxLocation) <= km).length;
+    // 5 km & 10 km -> MUST appear
+    const r5 = await queryPublicDonors({ origin: MANDYA_CENTER, maxDistanceKm: 5, bloodGroup: "B+", now });
+    const r10 = await queryPublicDonors({ origin: MANDYA_CENTER, maxDistanceKm: 10, bloodGroup: "B+", now });
+    assert.equal(r5.some((d) => d.displayName === "Sync D."), true);
+    assert.equal(r10.some((d) => d.displayName === "Sync D."), true);
 
-    assert.equal(countAt(2), 1);
-    assert.equal(countAt(5), 2);
-    assert.equal(countAt(10), 3);
-    assert.equal(countAt(15), 3);
-    assert.equal(countAt(25), 4);
-    assert.equal(countAt(50), 5);
+    // Logged-in user's own account MUST be excluded from donor search results
+    const selfSearch = await queryPublicDonors({
+      origin: MANDYA_CENTER,
+      maxDistanceKm: 10,
+      bloodGroup: "B+",
+      excludeUid: donorUid,
+      now,
+    });
+    assert.equal(selfSearch.some((d) => d.displayName === "Sync D."), false);
 
-    // Check around a custom GPS coordinate (Bengaluru)
-    const blr = { lat: 12.9716, lng: 77.5946 };
-    const dsBlr = buildFindBloodDemoDataset(blr, "Bengaluru Demo");
-    const bPosBlr = dsBlr.donors.filter((d) => d.bloodGroup === "B+");
-    assert.equal(bPosBlr.filter((d) => haversineKm(blr, d.approxLocation) <= 2).length, 1);
-    assert.equal(bPosBlr.filter((d) => haversineKm(blr, d.approxLocation) <= 50).length, 5);
+    // Disable availability -> immediately disappears from donor search results
+    await store.saveDonorProfile({ ...donorProfile, available: false, pausedByDonor: true });
+    const afterOff = await queryPublicDonors({ origin: MANDYA_CENTER, maxDistanceKm: 10, bloodGroup: "B+", now });
+    assert.equal(afterOff.some((d) => d.displayName === "Sync D."), false);
+
+    // Re-enable availability -> immediately returns as available_now
+    await store.saveDonorProfile({ ...donorProfile, available: true, pausedByDonor: false });
+    const afterOn = await queryPublicDonors({ origin: MANDYA_CENTER, maxDistanceKm: 10, bloodGroup: "B+", now });
+    assert.equal(afterOn.find((d) => d.displayName === "Sync D.")?.availabilityState, "available_now");
   });
 
   it("15. Blood components (RDP/SDP), + decoding & privacy-safe public donor discovery", async () => {

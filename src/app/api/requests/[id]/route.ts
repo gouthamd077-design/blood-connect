@@ -101,9 +101,10 @@ export async function GET(
     bloodReq.status === "cancelled" ||
     bloodReq.status === "rejected" ||
     bloodReq.status === "expired";
-  const hidePrivateDetails =
-    user.role === "donor" &&
-    (!donorResp || donorResp.status !== "accepted" || isClosed);
+  const isAcceptedDonor = Boolean(
+    donorResp && (donorResp.status === "accepted" || donorResp.status === "on_the_way")
+  );
+  const hidePrivateDetails = user.role === "donor" && (!isAcceptedDonor || isClosed);
 
   return NextResponse.json({
     ok: true,
@@ -115,10 +116,19 @@ export async function GET(
           supportingDocStoragePath: undefined,
         }
       : bloodReq,
+    authorisedRequesterContact:
+      !isClosed && (isAcceptedDonor || isOwner || isAdmin || isVerifiedInstitution)
+        ? {
+            name: bloodReq.requesterName,
+            phone: bloodReq.contactPhone,
+          }
+        : null,
     responses: visibleResponses,
     counts: {
       invited: allResponses.length,
-      accepted: allResponses.filter((r) => r.status === "accepted").length,
+      accepted: allResponses.filter(
+        (r) => r.status === "accepted" || r.status === "on_the_way"
+      ).length,
       declined: allResponses.filter((r) => r.status === "declined").length,
     },
     nearbyStock,

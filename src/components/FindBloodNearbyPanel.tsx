@@ -10,7 +10,7 @@ import {
   Crosshair,
   Hospital,
   MapPin,
-  Phone,
+  RefreshCw,
   Send,
   ShieldCheck,
   Users,
@@ -23,13 +23,8 @@ import {
   KARNATAKA_DISTRICTS,
   MANDYA_CENTER,
   formatBloodGroup,
-  haversineKm,
 } from "@/lib/domain/blood";
-import {
-  DEMO_MANDYA_CENTER,
-  buildFindBloodDemoDataset,
-  type DemoCentreResult,
-} from "@/lib/demo/find-blood-demo";
+import { useLiveSync } from "@/lib/hooks/useLiveSync";
 import { formatRelativeTime } from "@/lib/format";
 import type {
   BloodComponent,
@@ -43,6 +38,7 @@ type LocationMode = "current" | "hospital" | "manual";
 type ResultTab = "all" | "donors" | "blood_banks" | "hospitals";
 
 const NEXT_RADIUS: Record<number, number> = {
+  1: 2,
   2: 5,
   5: 10,
   10: 15,
@@ -83,14 +79,6 @@ export function FindBloodNearbyPanel({
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
-  // Mode toggle: production Supabase data by default; Demo Mode strictly separated!
-  const [demoMode, setDemoMode] = useState(false);
-  const [demoCenter, setDemoCenter] = useState<GeoPoint>(DEMO_MANDYA_CENTER);
-  const [demoCenterLabel, setDemoCenterLabel] = useState(
-    "Mandya, Karnataka (Demo Centre)"
-  );
-
-  // Search form fields
   const [locationMode, setLocationMode] = useState<LocationMode>("manual");
   const [origin, setOrigin] = useState<GeoPoint>(initialOrigin);
   const [detectedLabel, setDetectedLabel] = useState<string>(
@@ -109,19 +97,16 @@ export function FindBloodNearbyPanel({
   );
   const [tab, setTab] = useState<ResultTab>("all");
 
-  // Production live fetched state
-  const [prodDonors, setProdDonors] = useState<PublicDonorResult[]>(initialDonors);
-  const [prodCentres, setProdCentres] = useState<PublicStockResult[]>(initialCentres);
+  // 100% live shared Supabase database records (zero mock donors / zero static counts)
+  const [donors, setDonors] = useState<PublicDonorResult[]>(initialDonors);
+  const [centres, setCentres] = useState<PublicStockResult[]>(initialCentres);
   const [loading, setLoading] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
-
-  // Active selected donor / dialog for simulated Demo actions
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [selectedDonor, setSelectedDonor] = useState<PublicDonorResult | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [requestedIds, setRequestedIds] = useState<Record<string, boolean>>({});
-  const [callDialogDonor, setCallDialogDonor] = useState<PublicDonorResult | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -130,23 +115,15 @@ export function FindBloodNearbyPanel({
     }, 4500);
   }, []);
 
-  // Build isolated Demo dataset whenever Demo Mode is enabled
-  const demoDataset = useMemo(
-    () => buildFindBloodDemoDataset(demoCenter, demoCenterLabel),
-    [demoCenter, demoCenterLabel]
-  );
-
-  const activeOrigin = demoMode ? demoDataset.center : origin;
-
-  // Fetch live production donors & centres (cross-district radius!) whenever filters change
-  const fetchProduction = useCallback(
+  const fetchLive = useCallback(
     async (opts: {
       nextOrigin: GeoPoint;
       nextRadius: number;
       nextGroup: string;
       nextComponent: BloodComponent;
+      silent?: boolean;
     }) => {
-      setLoading(true);
+      if (!opts.silent) setLoading(true);
       setFetchError(null);
       try {
         const qs = new URLSearchParams();
@@ -166,24 +143,29 @@ export function FindBloodNearbyPanel({
           error?: string;
           donors?: PublicDonorResult[];
           results?: PublicStockResult[];
+          queriedAt?: string;
         };
         if (!res.ok) throw new Error(data.error ?? "Could not fetch nearby results.");
-        setProdDonors(data.donors ?? []);
-        setProdCentres(data.results ?? []);
+        setDonors(data.donors ?? []);
+        setCentres(data.results ?? []);
+        setLastSyncedAt(data.queriedAt ?? new Date().toISOString());
       } catch (err) {
-        setFetchError(err instanceof Error ? err.message : "Network error loading nearby results.");
+        if (!opts.silent) {
+          setFetchError(
+            err instanceof Error ? err.message : "Network error loading nearby results."
+          );
+        }
       } finally {
-        setLoading(false);
+        if (!opts.silent) setLoading(false);
       }
     },
     []
   );
 
-  // Trigger real API refresh whenever origin, radius, blood group, or component changes in production mode
+  // Refresh immediately when origin, radius, blood group, or component changes
   useEffect(() => {
-    if (demoMode) return;
     const t = window.setTimeout(() => {
-      void fetchProduction({
+      void fetchLive({
         nextOrigin: origin,
         nextRadius: radiusKm,
         nextGroup: bloodGroup,
@@ -191,93 +173,44 @@ export function FindBloodNearbyPanel({
       });
     }, 0);
     return () => window.clearTimeout(t);
-  }, [demoMode, origin, radiusKm, bloodGroup, bloodComponent, fetchProduction]);
+  }, [origin, radiusKm, bloodGroup, bloodComponent, fetchLive]);
 
-  // Compute filtered & distance-sorted results for the active mode
-  const filteredDonors: PublicDonorResult[] = useMemo(() => {
-    if (demoMode) {
-      return demoDataset.donors
-        .filter((d) => {
-          if (bloodGroup && bloodGroup !== "UNKNOWN" && d.bloodGroup !== bloodGroup) {
-            return false;
-          }
-          return haversineKm(demoDataset.center, d.approxLocation) <= radiusKm;
-        })
-        .map((d) => ({
-          ...d,
-          distanceKm: Number(haversineKm(demoDataset.center, d.approxLocation).toFixed(1)),
-        }))
-        .sort((a, b) => a.distanceKm - b.distanceKm);
-    }
-    return [...prodDonors]
-      .filter((d) => d.distanceKm <= radiusKm)
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [demoMode, demoDataset, bloodGroup, radiusKm, prodDonors]);
+  // Real-time two-way sync: auto-refresh whenever ANY registered donor or stock row changes!
+  useLiveSync(["donors", "stock"], () => {
+    void fetchLive({
+      nextOrigin: origin,
+      nextRadius: radiusKm,
+      nextGroup: bloodGroup,
+      nextComponent: bloodComponent,
+      silent: true,
+    });
+  });
 
-  const demoBanksInRadius: DemoCentreResult[] = useMemo(
+  const filteredDonors = useMemo(
     () =>
-      demoDataset.bloodBanks
-        .filter((b) => haversineKm(demoDataset.center, b.location) <= radiusKm)
+      [...donors]
+        .filter((d) => d.distanceKm <= radiusKm)
         .sort((a, b) => a.distanceKm - b.distanceKm),
-    [demoDataset, radiusKm]
+    [donors, radiusKm]
   );
 
-  const demoHospitalsInRadius: DemoCentreResult[] = useMemo(
-    () =>
-      demoDataset.hospitals
-        .filter((h) => haversineKm(demoDataset.center, h.location) <= radiusKm)
-        .sort((a, b) => a.distanceKm - b.distanceKm),
-    [demoDataset, radiusKm]
-  );
-
-  // Deduplicate real centres into blood banks and hospitals
-  const prodCentresDedup = useMemo(() => {
+  const centresDedup = useMemo(() => {
     const map = new Map<string, PublicStockResult>();
-    for (const r of prodCentres) {
+    for (const r of centres) {
       if (r.distanceKm > radiusKm) continue;
       if (!map.has(r.institutionId)) map.set(r.institutionId, r);
     }
     return Array.from(map.values()).sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [prodCentres, radiusKm]);
+  }, [centres, radiusKm]);
 
-  const bloodBanksList = demoMode
-    ? demoBanksInRadius
-    : prodCentresDedup
-        .filter((c) => c.type === "blood_bank")
-        .map((c) => ({
-          id: c.institutionId,
-          name: c.institutionName,
-          type: "blood_bank" as const,
-          locality: c.locality,
-          address: c.address,
-          distanceKm: c.distanceKm,
-          location: c.location,
-          phone: c.contactPhone,
-          lastUpdatedAt: c.lastUpdatedAt,
-          componentStocks: c.componentStocks ?? null,
-          availableUnits: c.availableUnits,
-          isDemoData: c.dataSource === "demo",
-        }));
-
-  const hospitalsList = demoMode
-    ? demoHospitalsInRadius
-    : prodCentresDedup
-        .filter((c) => c.type === "hospital")
-        .map((c) => ({
-          id: c.institutionId,
-          name: c.institutionName,
-          type: "hospital" as const,
-          locality: c.locality,
-          address: c.address,
-          distanceKm: c.distanceKm,
-          location: c.location,
-          phone: c.contactPhone,
-          lastUpdatedAt: c.lastUpdatedAt,
-          componentStocks: c.componentStocks ?? null,
-          availableUnits: c.availableUnits,
-          isDemoData: c.dataSource === "demo",
-        }));
-
+  const bloodBanksList = useMemo(
+    () => centresDedup.filter((c) => c.type === "blood_bank"),
+    [centresDedup]
+  );
+  const hospitalsList = useMemo(
+    () => centresDedup.filter((c) => c.type === "hospital"),
+    [centresDedup]
+  );
   const availableNowCount = filteredDonors.filter(
     (d) => d.availabilityState === "available_now"
   ).length;
@@ -336,32 +269,20 @@ export function FindBloodNearbyPanel({
             label = [loc, dist, a?.state].filter(Boolean).join(", ") || g.display_name || label;
           }
         } catch {
-          // Reverse geocoding optional; detected GPS coordinates still remain valid!
+          // Reverse geocoding optional; real GPS coordinates still used for Haversine matching
         }
         setDetectedLabel(label);
-        if (demoMode) {
-          setDemoCenter(nextPt);
-          setDemoCenterLabel(`${label} (Demo around GPS)`);
-          showToast(`Demo records generated around your detected location (${label}).`);
-        } else {
-          showToast(`Location detected: ${label}`);
-        }
+        showToast(`Location detected: ${label}`);
         setGpsLoading(false);
       },
       (err) => {
         setGpsLoading(false);
         if (err.code === err.PERMISSION_DENIED) {
-          setGpsError(
-            "Location permission was denied. Enable browser location permission or choose a district/location manually."
-          );
+          setGpsError("Location permission denied. Enable browser permission or select a location manually.");
         } else if (err.code === err.POSITION_UNAVAILABLE) {
-          setGpsError(
-            "GPS position is currently unavailable on this device. Please select a location manually."
-          );
+          setGpsError("GPS position is unavailable right now. Please select a location manually.");
         } else if (err.code === err.TIMEOUT) {
-          setGpsError(
-            "Location request timed out. Retry outdoors or select a location manually."
-          );
+          setGpsError("Location request timed out. Retry outdoors or select a location manually.");
         } else {
           setGpsError("Could not determine your location. Please select a location manually.");
         }
@@ -377,7 +298,7 @@ export function FindBloodNearbyPanel({
       if (!active || !mapDivRef.current || mapRef.current) return;
       leafletRef.current = L;
       const map = L.map(mapDivRef.current, {
-        center: [activeOrigin.lat, activeOrigin.lng],
+        center: [origin.lat, origin.lng],
         zoom: 11,
         scrollWheelZoom: false,
       });
@@ -386,7 +307,7 @@ export function FindBloodNearbyPanel({
         maxZoom: 18,
       }).addTo(map);
 
-      circleRef.current = L.circle([activeOrigin.lat, activeOrigin.lng], {
+      circleRef.current = L.circle([origin.lat, origin.lng], {
         radius: radiusKm * 1000,
         color: "#2563EB",
         weight: 2,
@@ -425,36 +346,27 @@ export function FindBloodNearbyPanel({
     const map = mapRef.current;
     const circle = circleRef.current;
     if (!map || !circle || !mapReady) return;
-    circle.setLatLng([activeOrigin.lat, activeOrigin.lng]);
+    circle.setLatLng([origin.lat, origin.lng]);
     circle.setRadius(radiusKm * 1000);
     map.fitBounds(circle.getBounds(), { padding: [30, 30], animate: true, maxZoom: 14 });
-  }, [activeOrigin.lat, activeOrigin.lng, radiusKm, mapReady]);
+  }, [origin.lat, origin.lng, radiusKm, mapReady]);
 
-  // Draw BLUE (origin), RED (Individual Donors), GREEN (Blood Banks), PURPLE (Hospitals)
+  // Draw BLUE (origin), RED (Registered Donors), GREEN (Blood Banks), PURPLE (Hospitals)
   useEffect(() => {
     const L = leafletRef.current;
     const group = layerGroupRef.current;
     if (!L || !group || !mapReady) return;
     group.clearLayers();
 
-    // BLUE — Selected Search Location
     const originIcon = L.divIcon({
       className: "",
       html: `<div title="Search Location" style="transform:translate(-50%,-50%);width:18px;height:18px;border-radius:999px;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 5px rgba(37,99,235,0.28);"></div>`,
       iconSize: [0, 0],
     });
-    L.marker([activeOrigin.lat, activeOrigin.lng], {
-      icon: originIcon,
-      zIndexOffset: 1000,
-    })
+    L.marker([origin.lat, origin.lng], { icon: originIcon, zIndexOffset: 1000 })
       .addTo(group)
-      .bindPopup(
-        `<strong>Selected Search Location</strong><br/>${
-          demoMode ? demoCenterLabel : detectedLabel
-        }`
-      );
+      .bindPopup(`<strong>Search Location</strong><br/>${detectedLabel}`);
 
-    // RED — Individual Blood Donors
     if (tab === "all" || tab === "donors") {
       for (const d of filteredDonors) {
         const icon = L.divIcon({
@@ -470,48 +382,32 @@ export function FindBloodNearbyPanel({
       }
     }
 
-    // GREEN — Blood Banks
     if (tab === "all" || tab === "blood_banks") {
-      const items = demoMode ? demoBanksInRadius : bloodBanksList;
-      for (const b of items) {
+      for (const b of bloodBanksList) {
         const icon = L.divIcon({
           className: "",
-          html: `<div title="${b.name}" style="transform:translate(-50%,-50%);width:30px;height:30px;border-radius:8px;background:#16A34A;color:#fff;border:2.5px solid #fff;box-shadow:0 3px 10px rgba(22,163,74,0.42);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;">B</div>`,
+          html: `<div title="${b.institutionName}" style="transform:translate(-50%,-50%);width:30px;height:30px;border-radius:8px;background:#16A34A;color:#fff;border:2.5px solid #fff;box-shadow:0 3px 10px rgba(22,163,74,0.42);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;">B</div>`,
           iconSize: [0, 0],
         });
         L.marker([b.location.lat, b.location.lng], { icon, zIndexOffset: 650 })
           .addTo(group)
-          .bindPopup(`<strong>${b.name}</strong><br/>${b.distanceKm} km · Blood Bank`);
+          .bindPopup(`<strong>${b.institutionName}</strong><br/>${b.distanceKm} km · Blood Bank`);
       }
     }
 
-    // PURPLE — Hospitals
     if (tab === "all" || tab === "hospitals") {
-      const items = demoMode ? demoHospitalsInRadius : hospitalsList;
-      for (const h of items) {
+      for (const h of hospitalsList) {
         const icon = L.divIcon({
           className: "",
-          html: `<div title="${h.name}" style="transform:translate(-50%,-50%);width:30px;height:30px;border-radius:8px;background:#7C3AED;color:#fff;border:2.5px solid #fff;box-shadow:0 3px 10px rgba(124,58,237,0.42);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;">H</div>`,
+          html: `<div title="${h.institutionName}" style="transform:translate(-50%,-50%);width:30px;height:30px;border-radius:8px;background:#7C3AED;color:#fff;border:2.5px solid #fff;box-shadow:0 3px 10px rgba(124,58,237,0.42);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;">H</div>`,
           iconSize: [0, 0],
         });
         L.marker([h.location.lat, h.location.lng], { icon, zIndexOffset: 700 })
           .addTo(group)
-          .bindPopup(`<strong>${h.name}</strong><br/>${h.distanceKm} km · Hospital`);
+          .bindPopup(`<strong>${h.institutionName}</strong><br/>${h.distanceKm} km · Hospital`);
       }
     }
-  }, [
-    mapReady,
-    activeOrigin,
-    demoMode,
-    demoCenterLabel,
-    detectedLabel,
-    tab,
-    filteredDonors,
-    demoBanksInRadius,
-    demoHospitalsInRadius,
-    bloodBanksList,
-    hospitalsList,
-  ]);
+  }, [mapReady, origin, detectedLabel, tab, filteredDonors, bloodBanksList, hospitalsList]);
 
   const activeCompMeta = BLOOD_COMPONENTS.find((c) => c.id === bloodComponent);
   const selectedGroupKey = (
@@ -520,72 +416,41 @@ export function FindBloodNearbyPanel({
 
   return (
     <section className="space-y-5">
-      {/* Mode Header: Real Production Data vs Toggleable College Presentation Demo Mode */}
       <div className="bc-card-elevated bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide ${
-                demoMode
-                  ? "bg-[#EA580C] text-white"
-                  : "bg-[#FEF2F2] text-[#DC2626]"
-              }`}
-            >
-              {demoMode
-                ? "DEMO MODE · Fictional Data (Separate from Production)"
-                : "Live Location & Nearby Individual Donors"}
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F0FDF4] border border-[#86EFAC] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-[#166534]">
+              <span className="h-2 w-2 rounded-full bg-[#16A34A] animate-pulse" />
+              Real-Time Sync · Shared Database
             </span>
             <h2 className="mt-1.5 text-[22px] font-extrabold text-[#0F172A]">
-              Find Nearby Individual Donors, Blood Banks &amp; Hospitals
+              Live Nearby Registered Donors, Blood Banks &amp; Hospitals
             </h2>
             <p className="text-[13px] text-[#64748B]">
-              Uses real Haversine distance across the selected radius (never
-              blocked by district boundaries). Real donor contacts stay private
-              until hospital verification and donor acceptance.
+              Displays only real registered accounts stored in Supabase Postgres
+              — updates automatically across devices when donors toggle
+              availability or update their location.
             </p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const next = !demoMode;
-                setDemoMode(next);
-                setSelectedDonor(null);
-                if (next) {
-                  setDemoCenter(DEMO_MANDYA_CENTER);
-                  setDemoCenterLabel("Mandya, Karnataka (Demo Centre)");
-                  if (!bloodGroup) setBloodGroup("B+");
-                  showToast("Demo Mode enabled — 21 fictional donors (5 exact B+ test donors), 5 banks, 5 hospitals around Mandya.");
-                } else {
-                  showToast("Switched back to live production Supabase records.");
-                }
-              }}
-              className={`rounded-xl px-3.5 py-2 text-[12px] font-extrabold border-2 transition-colors ${
-                demoMode
-                  ? "border-[#EA580C] bg-[#FFF7ED] text-[#C2410C]"
-                  : "border-[#CBD5E1] bg-white text-[#0F172A] hover:border-[#EA580C]"
-              }`}
-            >
-              {demoMode ? "Exit Demo Mode" : "Enable Demo Mode (Mandya)"}
-            </button>
-            {demoMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  setDemoCenter(origin);
-                  setDemoCenterLabel(`${detectedLabel} (Demo around GPS)`);
-                  showToast("Generated fictional demo donors around your selected/current location.");
-                }}
-                className="bc-btn-neutral !min-h-[38px] !px-3 !text-[12px]"
-              >
-                Demo around my location
-              </button>
-            )}
-          </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() =>
+              void fetchLive({
+                nextOrigin: origin,
+                nextRadius: radiusKm,
+                nextGroup: bloodGroup,
+                nextComponent: bloodComponent,
+              })
+            }
+            className="bc-btn-neutral !min-h-[38px] !px-3 !text-[12px]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            {lastSyncedAt ? `Synced ${formatRelativeTime(lastSyncedAt)}` : "Refresh"}
+          </button>
         </div>
 
-        {/* Location Controls + Blood Group + Mandatory Blood Component */}
+        {/* Location, Blood Group & Mandatory Component */}
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
           <div>
             <label htmlFor="nb-district" className="mb-1 block text-[12px] font-bold text-[#334155]">
@@ -602,10 +467,6 @@ export function FindBloodNearbyPanel({
                   setLocationMode("manual");
                   setOrigin({ lat: match.lat, lng: match.lng });
                   setDetectedLabel(`${match.name}, Karnataka`);
-                  if (demoMode) {
-                    setDemoCenter({ lat: match.lat, lng: match.lng });
-                    setDemoCenterLabel(`${match.name} (Demo Centre)`);
-                  }
                 }
               }}
               className="bc-input !min-h-[42px] text-[14px]"
@@ -664,7 +525,7 @@ export function FindBloodNearbyPanel({
           </div>
         </div>
 
-        {/* Location Source Buttons + Use My Current Location */}
+        {/* Location Controls */}
         <div className="flex flex-wrap items-center gap-2 border-t border-[#E2E8F0] pt-3">
           <button
             type="button"
@@ -680,9 +541,7 @@ export function FindBloodNearbyPanel({
             type="button"
             onClick={() => {
               setLocationMode("hospital");
-              if (hospitalName.trim()) {
-                showToast(`Using selected hospital: ${hospitalName}`);
-              }
+              if (hospitalName.trim()) showToast(`Using hospital label: ${hospitalName}`);
             }}
             className={`rounded-xl px-3 py-2 text-[12px] font-bold border ${
               locationMode === "hospital"
@@ -701,8 +560,8 @@ export function FindBloodNearbyPanel({
           />
           <span className="text-[12px] text-[#475569]">
             <MapPin className="inline h-3.5 w-3.5 text-[#2563EB]" />{" "}
-            {demoMode ? demoCenterLabel : detectedLabel}
-            {localityName && !demoMode ? ` (${localityName}, ${districtName}, ${stateName})` : ""}
+            {detectedLabel}
+            {localityName ? ` (${localityName}, ${districtName}, ${stateName})` : ""}
           </span>
         </div>
 
@@ -712,13 +571,13 @@ export function FindBloodNearbyPanel({
             {gpsError}
           </p>
         )}
-        {fetchError && !demoMode && (
+        {fetchError && (
           <p role="alert" className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-[13px] text-[#991B1B]">
             {fetchError}
           </p>
         )}
 
-        {/* Working Radius Selector (2 / 5 / 10 / 15 / 25 / 50 / 100 km) */}
+        {/* Radius Selector: 1, 2, 5, 10, 15, 25, 50, 100 km */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[12px] font-bold uppercase tracking-wide text-[#64748B]">
@@ -788,24 +647,19 @@ export function FindBloodNearbyPanel({
             {t.label}
           </button>
         ))}
-        {loading && !demoMode && (
-          <span className="self-center text-[12px] font-semibold text-[#64748B]">
-            Refreshing live distances…
-          </span>
-        )}
       </div>
 
-      {/* Unified Map (RED Donors, GREEN Blood Banks, PURPLE Hospitals, BLUE Search Location) */}
+      {/* Unified Live Map */}
       <div className="overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-sm">
         <div
           ref={mapDivRef}
           className="h-[380px] w-full sm:h-[430px]"
-          aria-label="Map showing nearby individual donors, blood banks, hospitals, and selected search location"
+          aria-label="Real-time map showing registered donors, blood banks, hospitals, and selected search location"
         />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[#E2E8F0] px-4 py-2.5 text-[11px] font-semibold text-[#334155]">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-3 w-3 rounded-full bg-[#DC2626]" />
-            Individual Blood Donors
+            Registered Individual Donors
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded bg-[#16A34A] text-[9px] font-black text-white">B</span>
@@ -817,29 +671,25 @@ export function FindBloodNearbyPanel({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-3 w-3 rounded-full bg-[#2563EB]" />
-            Selected Search Location
+            Current Search Location
           </span>
         </div>
       </div>
 
-      {/* Selected Donor Popup Card */}
+      {/* Selected Donor Card */}
       {selectedDonor && (
         <div className="rounded-2xl border-2 border-[#DC2626] bg-white p-5 shadow-md space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[18px] font-extrabold text-[#0F172A]">
-                  {selectedDonor.displayName} ({formatBloodGroup(selectedDonor.bloodGroup)})
-                </h3>
-                {selectedDonor.isDemoData && (
-                  <span className="rounded-full bg-[#FFF7ED] px-2 py-0.5 text-[10px] font-bold text-[#C2410C]">
-                    Demo Data
-                  </span>
-                )}
-              </div>
+              <h3 className="text-[18px] font-extrabold text-[#0F172A]">
+                {selectedDonor.displayName} ({formatBloodGroup(selectedDonor.bloodGroup)})
+              </h3>
               <p className="text-[13px] text-[#64748B]">
                 {selectedDonor.locality} · {selectedDonor.distanceKm} km away ·{" "}
                 {selectedDonor.donationPreference}
+              </p>
+              <p className="mt-1 text-[12px] text-[#475569]">
+                Last confirmed: {formatRelativeTime(selectedDonor.lastConfirmedAt)}
               </p>
             </div>
             <button
@@ -851,54 +701,33 @@ export function FindBloodNearbyPanel({
               <X className="h-4 w-4" />
             </button>
           </div>
-
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (demoMode) {
-                  setRequestedIds((p) => ({ ...p, [selectedDonor.id]: true }));
-                  showToast(`Simulated donation request sent to ${selectedDonor.displayName} (no real notification sent).`);
-                } else {
-                  showToast("In production, raise a hospital-verified request to notify consenting donors.");
-                }
-              }}
+            <Link
+              href={
+                isAuthenticated
+                  ? `/request-blood?group=${encodeURIComponent(selectedDonor.bloodGroup)}&component=${encodeURIComponent(bloodComponent)}`
+                  : `/login?role=patient&next=${encodeURIComponent(`/request-blood?group=${selectedDonor.bloodGroup}`)}`
+              }
               className="bc-btn-primary !min-h-[38px] !px-4 !text-[12px]"
             >
               <Send className="h-3.5 w-3.5" />
-              {requestedIds[selectedDonor.id]
-                ? "Request Sent (Demo)"
-                : "Send Donation Request"}
-            </button>
-            {demoMode ? (
-              <button
-                type="button"
-                onClick={() => setCallDialogDonor(selectedDonor)}
-                className="bc-btn-neutral !min-h-[38px] !px-4 !text-[12px]"
-              >
-                <Phone className="h-3.5 w-3.5" />
-                Call Donor (Demo)
-              </button>
-            ) : (
-              <Link
-                href={isAuthenticated ? "/request-blood" : "/login?next=/request-blood"}
-                className="bc-btn-neutral !min-h-[38px] !px-4 !text-[12px]"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Call unlocks after hospital approval &amp; consent
-              </Link>
-            )}
+              Send Blood Request
+            </Link>
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[12px] text-[#475569]">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#16A34A]" />
+              Phone, Call Now &amp; WhatsApp unlock after hospital verification &amp; donor acceptance.
+            </span>
           </div>
         </div>
       )}
 
-      {/* 1. INDIVIDUAL DONORS LIST (Prominent even when blood banks have stock) */}
+      {/* 1. REGISTERED INDIVIDUAL DONORS */}
       {(tab === "all" || tab === "donors") && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-[18px] font-extrabold text-[#0F172A]">
               <Users className="h-5 w-5 text-[#DC2626]" />
-              Individual Blood Donors ({filteredDonors.length} within {radiusKm} km)
+              Registered Individual Donors ({filteredDonors.length} within {radiusKm} km)
             </h3>
             {NEXT_RADIUS[radiusKm] && (
               <button
@@ -914,8 +743,7 @@ export function FindBloodNearbyPanel({
           {filteredDonors.length === 0 ? (
             <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 text-center space-y-3">
               <p className="text-[15px] font-semibold text-[#0F172A]">
-                No available donors found within this radius. Try expanding your
-                search radius.
+                No available donors found within the selected radius
               </p>
               {NEXT_RADIUS[radiusKm] && (
                 <button
@@ -968,18 +796,13 @@ export function FindBloodNearbyPanel({
                       {d.lastDonationDate && <p>Last donation: {d.lastDonationDate}</p>}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {d.isDemoData && (
-                        <span className="rounded-md bg-[#FFF7ED] px-2 py-0.5 text-[10px] font-bold text-[#C2410C]">
-                          Demo Data
-                        </span>
-                      )}
+                    <div className="flex justify-end pt-1">
                       <button
                         type="button"
                         onClick={() => setSelectedDonor(d)}
-                        className="ml-auto text-[12px] font-bold text-[#DC2626] hover:underline"
+                        className="text-[12px] font-bold text-[#DC2626] hover:underline"
                       >
-                        {demoMode ? "Contact / Request →" : "View & Request →"}
+                        Send Blood Request →
                       </button>
                     </div>
                   </article>
@@ -990,7 +813,7 @@ export function FindBloodNearbyPanel({
         </section>
       )}
 
-      {/* 2. BLOOD BANKS (with separate component stock per blood group) */}
+      {/* 2. BLOOD BANKS */}
       {(tab === "all" || tab === "blood_banks") && (
         <section className="space-y-3">
           <h3 className="flex items-center gap-2 text-[18px] font-extrabold text-[#0F172A]">
@@ -1004,25 +827,13 @@ export function FindBloodNearbyPanel({
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {bloodBanksList.map((b) => {
-                const compMap =
-                  "componentStocksByGroup" in b
-                    ? b.componentStocksByGroup[selectedGroupKey] ?? null
-                    : b.componentStocks ?? null;
+                const compMap = b.componentStocks ?? null;
                 return (
-                  <article key={b.id} className="rounded-2xl border border-[#BBF7D0] bg-white p-4 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-extrabold text-[#0F172A]">{b.name}</p>
-                        <p className="text-[12px] text-[#64748B]">
-                          {b.address} · <strong>{b.distanceKm} km</strong>
-                        </p>
-                      </div>
-                      {b.isDemoData && (
-                        <span className="rounded-full bg-[#FFF7ED] px-2 py-0.5 text-[10px] font-bold text-[#C2410C]">
-                          Demo Data
-                        </span>
-                      )}
-                    </div>
+                  <article key={b.institutionId} className="rounded-2xl border border-[#BBF7D0] bg-white p-4 space-y-2">
+                    <p className="font-extrabold text-[#0F172A]">{b.institutionName}</p>
+                    <p className="text-[12px] text-[#64748B]">
+                      {b.address} · <strong>{b.distanceKm} km</strong>
+                    </p>
                     <div className="rounded-xl bg-[#F8FAFC] p-3 text-[12px]">
                       <p className="mb-1.5 font-bold text-[#0F172A]">
                         Blood Group {formatBloodGroup(selectedGroupKey)} component stock:
@@ -1038,7 +849,7 @@ export function FindBloodNearbyPanel({
                         </div>
                       ) : (
                         <p className="text-[11px] text-[#64748B]">
-                          Component-level stock unreported by this facility (never assumed zero).
+                          Component-level stock unreported by this facility.
                         </p>
                       )}
                       <p className="mt-1.5 text-[11px] text-[#64748B]">
@@ -1067,76 +878,30 @@ export function FindBloodNearbyPanel({
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {hospitalsList.map((h) => (
-                <article key={h.id} className="rounded-2xl border border-[#DDD6FE] bg-white p-4 flex items-center justify-between gap-3">
+                <article key={h.institutionId} className="rounded-2xl border border-[#DDD6FE] bg-white p-4 flex items-center justify-between gap-3">
                   <div>
-                    <p className="font-extrabold text-[#0F172A]">{h.name}</p>
+                    <p className="font-extrabold text-[#0F172A]">{h.institutionName}</p>
                     <p className="text-[12px] text-[#64748B]">
                       {h.address} · <strong>{h.distanceKm} km</strong>
                     </p>
                   </div>
-                  <div className="flex flex-col items-end gap-1">
-                    {h.isDemoData && (
-                      <span className="rounded-full bg-[#FFF7ED] px-2 py-0.5 text-[10px] font-bold text-[#C2410C]">
-                        Demo Data
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLocationMode("hospital");
-                        setHospitalName(h.name);
-                        setOrigin(h.location);
-                        setDetectedLabel(h.name);
-                        if (demoMode) {
-                          setDemoCenter(h.location);
-                          setDemoCenterLabel(`${h.name} (Demo)`);
-                        }
-                      }}
-                      className="text-[12px] font-bold text-[#7C3AED] hover:underline"
-                    >
-                      Use as center →
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocationMode("hospital");
+                      setHospitalName(h.institutionName);
+                      setOrigin(h.location);
+                      setDetectedLabel(h.institutionName);
+                    }}
+                    className="text-[12px] font-bold text-[#7C3AED] hover:underline"
+                  >
+                    Use as center →
+                  </button>
                 </article>
               ))}
             </div>
           )}
         </section>
-      )}
-
-      {/* Simulated Demo Call Modal */}
-      {callDialogDonor && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-[1300] flex items-center justify-center bg-[#0F172A]/55 p-4"
-          onClick={() => setCallDialogDonor(null)}
-        >
-          <div
-            className="w-full max-w-sm rounded-3xl bg-white p-6 text-center space-y-3 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#DCFCE7] text-[#15803D]">
-              <Phone className="h-7 w-7" />
-            </div>
-            <h4 className="text-[18px] font-extrabold text-[#0F172A]">
-              Simulated Call — {callDialogDonor.displayName}
-            </h4>
-            <p className="text-[16px] font-bold text-[#334155]">
-              {callDialogDonor.demoPhone}
-            </p>
-            <p className="text-[12px] text-[#64748B]">
-              Demo Data only — no real phone call or notification is sent.
-            </p>
-            <button
-              type="button"
-              onClick={() => setCallDialogDonor(null)}
-              className="bc-btn-primary w-full"
-            >
-              Close Simulated Call
-            </button>
-          </div>
-        </div>
       )}
     </section>
   );

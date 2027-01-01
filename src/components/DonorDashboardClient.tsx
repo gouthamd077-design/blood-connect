@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import {
   Award,
@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { DONATION_BADGES, formatBloodGroup } from "@/lib/domain/blood";
+import { useLiveSync } from "@/lib/hooks/useLiveSync";
 import { formatDateOnly, formatRelativeTime } from "@/lib/format";
 import type {
   CertificateRecord,
@@ -38,19 +39,38 @@ interface EnrichedInvitation extends DonorResponse {
   } | null;
 }
 
+interface NearbyVerifiedRequest {
+  id: string;
+  hospitalName: string;
+  locality: string;
+  bloodGroup: string;
+  bloodGroupUnknown: boolean;
+  bloodComponentLabel: string;
+  unitsRequested: number;
+  urgency: string;
+  neededByDate: string;
+  distanceKm: number;
+  alreadyInvited: boolean;
+}
+
 export function DonorDashboardClient({
   initialProfile,
   initialInvitations,
+  initialNearbyRequests = [],
   initialDonations,
   initialCertificates,
 }: {
   initialProfile: DonorProfile;
   initialInvitations: EnrichedInvitation[];
+  initialNearbyRequests?: NearbyVerifiedRequest[];
   initialDonations: DonationRecord[];
   initialCertificates: CertificateRecord[];
 }) {
   const [profile, setProfile] = useState(initialProfile);
   const [invitations, setInvitations] = useState(initialInvitations);
+  const [nearbyRequests, setNearbyRequests] = useState<NearbyVerifiedRequest[]>(
+    initialNearbyRequests
+  );
   const [donations, setDonations] = useState(initialDonations);
   const [certificates, setCertificates] = useState(initialCertificates);
 
@@ -75,22 +95,29 @@ export function DonorDashboardClient({
       : 0
   );
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const res = await fetch("/api/donor/profile", { cache: "no-store" });
     if (res.ok) {
       const data = (await res.json()) as {
         profile: DonorProfile;
         invitations: EnrichedInvitation[];
+        nearbyRequests?: NearbyVerifiedRequest[];
         donations: DonationRecord[];
         certificates: CertificateRecord[];
       };
       setProfile(data.profile);
       setInvitations(data.invitations);
+      if (data.nearbyRequests) setNearbyRequests(data.nearbyRequests);
       setDonations(data.donations);
       setCertificates(data.certificates);
       setNowMs(new Date(data.profile.updatedAt).getTime());
     }
-  }
+  }, []);
+
+  // Real-time two-way sync: incoming hospital-verified requests & status updates appear automatically
+  useLiveSync(["responses", "requests", "notifications"], () => {
+    void refresh();
+  });
 
   async function updateAvailability(action: "confirm_availability" | "pause_availability") {
     setBusy(true);
@@ -451,6 +478,58 @@ export function DonorDashboardClient({
           <p role="alert" className="mt-3 rounded-xl bg-[#FCF6F5] px-3.5 py-2 text-[14px] font-medium text-[#751D29]">
             {error}
           </p>
+        )}
+      </section>
+
+      {/* Nearby Blood Requests (Hospital-Verified, Live Synced) */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[20px] font-bold text-[#19283E]">
+            Nearby Blood Requests ({nearbyRequests.length})
+          </h2>
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#15803D]">
+            <span className="h-2 w-2 rounded-full bg-[#16A34A] animate-pulse" />
+            Live hospital-verified requests
+          </span>
+        </div>
+        {nearbyRequests.length === 0 ? (
+          <div className="bc-card p-5 text-[14px] text-[#526074]">
+            No active hospital-verified blood requests near your location right now.
+          </div>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {nearbyRequests.map((nr) => (
+              <article key={nr.id} className="bc-card bg-white p-4 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-[#0F172A]">{nr.hospitalName}</p>
+                    <p className="text-[12px] text-[#64748B]">
+                      {nr.locality} · ~{nr.distanceKm} km away · By{" "}
+                      {formatDateOnly(nr.neededByDate)}
+                    </p>
+                  </div>
+                  <span className="rounded-lg bg-[#FEF2F2] px-2.5 py-1 text-[13px] font-extrabold text-[#DC2626]">
+                    {nr.bloodGroupUnknown
+                      ? "TBD"
+                      : formatBloodGroup(nr.bloodGroup as Parameters<typeof formatBloodGroup>[0])}
+                  </span>
+                </div>
+                <p className="text-[12px] text-[#334155]">
+                  {nr.bloodComponentLabel} · {nr.unitsRequested} unit(s) ·{" "}
+                  <strong className="uppercase text-[#B91C1C]">{nr.urgency}</strong>
+                </p>
+                {nr.alreadyInvited ? (
+                  <p className="text-[12px] font-semibold text-[#15803D]">
+                    Invitation received — respond in the section below.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#64748B]">
+                    Matching runs automatically when your eligibility &amp; availability are active.
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
         )}
       </section>
 

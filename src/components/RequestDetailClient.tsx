@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -9,9 +9,11 @@ import {
   Lock,
   Mail,
   MapPin,
+  MessageCircle,
   Phone,
   RefreshCw,
 } from "lucide-react";
+import { useLiveSync } from "@/lib/hooks/useLiveSync";
 import { formatBloodGroup, getBloodComponentLabel } from "@/lib/domain/blood";
 import { formatDateOnly, formatDateTime, formatRelativeTime } from "@/lib/format";
 import type {
@@ -63,7 +65,7 @@ export function RequestDetailClient({
     req.status === "cancelled" ||
     req.status === "expired";
 
-  async function reload() {
+  const reload = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch(`/api/requests/${req.id}`, { cache: "no-store" });
@@ -82,7 +84,12 @@ export function RequestDetailClient({
     } finally {
       setLoading(false);
     }
-  }
+  }, [req.id]);
+
+  // Real-time status & consent contact sync between requester, donor & hospital
+  useLiveSync(["requests", "responses", "stock"], () => {
+    void reload();
+  });
 
   async function runAction(
     action:
@@ -455,6 +462,38 @@ export function RequestDetailClient({
           </span>
         </div>
 
+        {/* Authorised Requester Contact visible strictly to accepted/travelling donors while open */}
+        {viewerRole === "donor" && !isClosed && req.contactPhone && (
+          <div className="rounded-xl border border-[#86EFAC] bg-[#F0FDF4] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-bold uppercase text-[#166534]">
+                Authorised Requester Contact (Unlocked After Acceptance)
+              </p>
+              <p className="text-[15px] font-extrabold text-[#0F172A]">
+                {req.requesterName}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={`tel:${req.contactPhone.replace(/[^+\d]/g, "")}`}
+                className="bc-btn-primary !bg-[#16A34A] !border-[#16A34A] !min-h-[38px] !px-3.5 !text-[12px]"
+              >
+                <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                Call Now ({req.contactPhone})
+              </a>
+              <a
+                href={`https://wa.me/${req.contactPhone.replace(/\D/g, "")}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bc-btn-neutral !min-h-[38px] !px-3.5 !text-[12px] !text-[#047857] !border-[#86EFAC]"
+              >
+                <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                WhatsApp
+              </a>
+            </div>
+          </div>
+        )}
+
         {responses.length === 0 ? (
           <p className="text-[14px] text-[#526074]">
             {req.status === "pending_review"
@@ -480,15 +519,26 @@ export function RequestDetailClient({
                     approx. • {formatRelativeTime(r.respondedAt ?? r.invitedAt)}
                   </p>
                   {r.sharedContactPhone || r.sharedContactEmail ? (
-                    <div className="mt-2 flex flex-wrap gap-4 text-[13px] font-semibold text-[#18834B]">
+                    <div className="mt-2 flex flex-wrap gap-3 text-[13px] font-semibold text-[#18834B]">
                       {r.sharedContactPhone && (
-                        <a
-                          href={`tel:${r.sharedContactPhone.replace(/\s+/g, "")}`}
-                          className="inline-flex items-center gap-1 hover:underline"
-                        >
-                          <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                          {r.sharedContactPhone}
-                        </a>
+                        <>
+                          <a
+                            href={`tel:${r.sharedContactPhone.replace(/[^+\d]/g, "")}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#86EFAC] bg-[#F0FDF4] px-2.5 py-1 hover:bg-[#DCFCE7]"
+                          >
+                            <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                            Call Now ({r.sharedContactPhone})
+                          </a>
+                          <a
+                            href={`https://wa.me/${r.sharedContactPhone.replace(/\D/g, "")}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#86EFAC] bg-[#ECFDF5] px-2.5 py-1 text-[#047857] hover:bg-[#D1FAE5]"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            WhatsApp
+                          </a>
+                        </>
                       )}
                       {r.sharedContactEmail && (
                         <a

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getDashboardPathForRole, getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
+import { getBloodComponentLabel, haversineKm } from "@/lib/domain/blood";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
 import { DonorDashboardClient } from "@/components/DonorDashboardClient";
 
@@ -47,11 +48,33 @@ export default async function DonorDashboardPage() {
     };
   });
 
+  const nearbyRequests = allRequests
+    .filter((r) => r.status === "matching" || r.status === "in_progress")
+    .map((r) => ({
+      id: r.id,
+      hospitalName: r.hospitalName,
+      locality: r.locality,
+      bloodGroup: r.bloodGroup,
+      bloodGroupUnknown: Boolean(r.bloodGroupUnknown),
+      bloodComponentLabel: getBloodComponentLabel(
+        r.bloodComponent,
+        r.bloodComponentOther
+      ),
+      unitsRequested: r.unitsRequested,
+      urgency: r.urgency,
+      neededByDate: r.neededByDate,
+      distanceKm: Number(haversineKm(profile.location, r.location).toFixed(1)),
+      alreadyInvited: responses.some((resp) => resp.requestId === r.id),
+    }))
+    .filter((r) => r.distanceKm <= 100)
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+
   return (
     <WorkspaceShell user={user}>
       <DonorDashboardClient
         initialProfile={profile}
         initialInvitations={invitations}
+        initialNearbyRequests={nearbyRequests}
         initialDonations={allDonations.filter((d) => d.donorUid === user.uid)}
         initialCertificates={certificates}
       />

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getSessionUser } from "@/lib/auth/session";
 import {
   OGD_SOURCE_META,
   findOgdStateByName,
@@ -137,7 +138,8 @@ export async function GET(request: Request) {
   const componentParam = (searchParams.get("component") ?? "").trim() as BloodComponent | "";
   const ignoreDistrictForRadius = searchParams.get("crossDistrict") === "true";
 
-  const [results, summary, availableDonorCount, publicDonors] = await Promise.all([
+  const [user, results, summary, availableDonorCount, publicDonors] = await Promise.all([
+    getSessionUser(),
     queryPublicStock({
       bloodGroup,
       origin,
@@ -170,6 +172,17 @@ export async function GET(request: Request) {
       component: componentParam || null,
     }),
   ]);
+
+  // Strictly exclude the signed-in user's own account from donor search results
+  const visiblePublicDonors = user
+    ? await queryPublicDonors({
+        origin,
+        maxDistanceKm,
+        bloodGroup,
+        component: componentParam || null,
+        excludeUid: user.uid,
+      })
+    : publicDonors;
 
   const unmapped =
     includeHistoricDirectory && (matchedState || effectiveDistrict)
@@ -207,14 +220,14 @@ export async function GET(request: Request) {
     unmappedCount: unmapped.total,
     unmappedCentres: unmapped.items,
     donorSummary: {
-      availableCount: publicDonors.filter((d) => d.availabilityState === "available_now").length,
-      totalOptedInCount: publicDonors.length,
+      availableCount: visiblePublicDonors.filter((d) => d.availabilityState === "available_now").length,
+      totalOptedInCount: visiblePublicDonors.length,
       legacyFreshCount: availableDonorCount,
       bloodGroupChecked: bloodGroup ?? "ALL",
       componentChecked: componentParam || "ALL",
       radiusKm: maxDistanceKm ?? null,
     },
-    donors: publicDonors,
+    donors: visiblePublicDonors,
     results,
   });
 }

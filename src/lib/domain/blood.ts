@@ -229,7 +229,7 @@ export const MANDYA_LOCALITIES: Array<{
 
 export const SEARCH_RADIUS_OPTIONS = [5, 10, 25] as const;
 
-export const FIND_BLOOD_RADIUS_OPTIONS = [2, 5, 10, 15, 25, 50, 100] as const;
+export const FIND_BLOOD_RADIUS_OPTIONS = [1, 2, 5, 10, 15, 25, 50, 100] as const;
 
 export const EXPANDING_RADIUS_STEPS = [2, 5, 10, 15, 25, 50, 100, 250, 600] as const;
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import { getEscalationTimings } from "@/lib/env";
+import { getBloodComponentLabel, haversineKm } from "@/lib/domain/blood";
 import { isIntervalEligible } from "@/lib/domain/matching";
 import { z } from "zod";
 import { bloodGroupSchema } from "@/lib/services/validation";
@@ -63,10 +64,34 @@ export async function GET() {
   });
 
   // Never send exact home coordinates inside unnecessary summary contexts; donor owns their own profile here.
+  const nearbyRequests = profile
+    ? allRequests
+        .filter((r) => r.status === "matching" || r.status === "in_progress")
+        .map((r) => ({
+          id: r.id,
+          hospitalName: r.hospitalName,
+          locality: r.locality,
+          bloodGroup: r.bloodGroup,
+          bloodGroupUnknown: Boolean(r.bloodGroupUnknown),
+          bloodComponentLabel: getBloodComponentLabel(
+            r.bloodComponent,
+            r.bloodComponentOther
+          ),
+          unitsRequested: r.unitsRequested,
+          urgency: r.urgency,
+          neededByDate: r.neededByDate,
+          distanceKm: Number(haversineKm(profile.location, r.location).toFixed(1)),
+          alreadyInvited: responses.some((resp) => resp.requestId === r.id),
+        }))
+        .filter((r) => r.distanceKm <= 100)
+        .sort((a, b) => a.distanceKm - b.distanceKm)
+    : [];
+
   return NextResponse.json({
     ok: true,
     profile,
     invitations,
+    nearbyRequests,
     donations: myDonations,
     certificates,
     screeningHistory: screening,

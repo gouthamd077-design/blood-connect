@@ -146,15 +146,63 @@ export async function POST(
     existing.consentToShareContact = false;
     delete existing.sharedContactPhone;
     delete existing.sharedContactEmail;
+
+    // Notify requester in real time that a donor declined (no private donor phone exposed)
+    await store.createNotificationIfAbsent({
+      id: randomId("notif", 8),
+      userUid: bloodReq.requesterUid,
+      eventKey: `declined:${bloodReq.id}:${donor.uid}:${nowIso.slice(0, 16)}`,
+      type: "request_status",
+      title: `Donor declined request ${bloodReq.id}`,
+      body: `A matched donor is unable to donate for ${bloodReq.hospitalName}. Radius matching continues automatically if needed.`,
+      relatedRequestId: bloodReq.id,
+      link: `/requests/${bloodReq.id}`,
+      read: false,
+      createdAt: nowIso,
+    });
   }
 
   await store.saveDonorResponse(existing);
+
+  // Sync consented two-way contact record in dedicated RLS-locked table when running on Supabase
+  try {
+    const { getBackendMode } = await import("@/lib/env");
+    if (getBackendMode() === "supabase") {
+      const sbUrl =
+        process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (sbUrl && sbKey) {
+        const { createClient } = await import("@supabase/supabase-js");
+        const sb = createClient(sbUrl, sbKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const consentActive =
+          parsed.data.decision === "accepted" || parsed.data.decision === "on_the_way";
+        await sb.from("bc_private_contact_details").upsert({
+          id: `${bloodReq.id}_${donor.uid}`,
+          request_id: bloodReq.id,
+          donor_uid: donor.uid,
+          requester_uid: bloodReq.requesterUid,
+          requester_name: bloodReq.requesterName,
+          requester_phone: consentActive ? bloodReq.contactPhone : "",
+          donor_name: donor.name,
+          donor_phone: consentActive ? donor.phone : "",
+          consent_active: consentActive,
+          updated_at: nowIso,
+        });
+      }
+    }
+  } catch {
+    // Best-effort sync; primary consent state lives on bc_donor_responses
+  }
 
   // If an accepted donor withdrew and accepted responses are now insufficient,
   // resume donor matching so the hospital never gets stuck short of units.
   if (wasAccepted && parsed.data.decision === "declined") {
     const allResponses = await store.listResponsesForRequest(bloodReq.id);
-    const acceptedCount = allResponses.filter((r) => r.status === "accepted").length;
+    const acceptedCount = allResponses.filter(
+      (r) => r.status === "accepted" || r.status === "on_the_way"
+    ).length;
     if (acceptedCount < bloodReq.unitsRequested) {
       if (bloodReq.status === "in_progress") {
         bloodReq.status = "matching";

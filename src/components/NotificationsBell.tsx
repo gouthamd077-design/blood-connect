@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Bell, Check, Ban } from "lucide-react";
+import { useLiveSync } from "@/lib/hooks/useLiveSync";
 import type { NotificationRecord } from "@/lib/types";
 import { formatRelativeTime } from "@/lib/format";
 
@@ -12,7 +13,7 @@ export function NotificationsBell() {
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/notifications", { cache: "no-store" });
@@ -27,7 +28,12 @@ export function NotificationsBell() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  // Live two-way notification counter sync across devices & accounts
+  useLiveSync(["notifications"], () => {
+    void load();
+  });
 
   useEffect(() => {
     let active = true;

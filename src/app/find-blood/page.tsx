@@ -78,9 +78,9 @@ export default async function FindBloodPage({
     if (stateCenter) initialOrigin = stateCenter;
   }
 
-  const [user, initialResults, summary, initialDonorCount, initialPublicDonors] =
+  const user = await getSessionUser();
+  const [initialResults, summary, initialDonorCount, initialPublicDonors] =
     await Promise.all([
-      getSessionUser(),
       queryPublicStock({
         bloodGroup: initialGroup,
         origin: initialOrigin,
@@ -109,6 +109,7 @@ export default async function FindBloodPage({
         origin: initialOrigin,
         maxDistanceKm: initialRadiusKm,
         bloodGroup: initialGroup,
+        excludeUid: user?.uid ?? null,
       }),
     ]);
 

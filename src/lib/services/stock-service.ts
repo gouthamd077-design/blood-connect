@@ -524,6 +524,8 @@ export async function queryPublicDonors(params: {
   maxDistanceKm?: number;
   bloodGroup?: BloodGroup | null;
   component?: BloodComponent | null;
+  excludeUid?: string | null;
+  includeUnavailable?: boolean;
   now?: Date;
 }): Promise<PublicDonorResult[]> {
   const donors = await getStore().listDonorProfiles();
@@ -532,6 +534,8 @@ export async function queryPublicDonors(params: {
   const output: PublicDonorResult[] = [];
 
   for (const donor of donors) {
+    // Exclude logged-in user's own account from donor search results
+    if (params.excludeUid && donor.uid === params.excludeUid) continue;
     // Only show donors who explicitly opted into discovery
     if (!donor.locationConsent || !donor.notificationOptIn) continue;
 
@@ -568,6 +572,9 @@ export async function queryPublicDonors(params: {
     } else {
       availabilityState = "confirmation_required";
     }
+
+    // Immediately hide donors who toggled availability OFF from search results
+    if (availabilityState === "unavailable" && !params.includeUnavailable) continue;
 
     const publicId = crypto
       .createHmac("sha256", getSessionSecret())
