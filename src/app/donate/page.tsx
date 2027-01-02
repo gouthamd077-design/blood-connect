@@ -5,6 +5,7 @@ import { getStore } from "@/lib/db";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { LiveBloodRequestsClient } from "@/components/LiveBloodRequestsClient";
+import { DemoBloodRequestsSection } from "@/components/DemoBloodRequestsSection";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -98,6 +99,9 @@ export default async function DonateBloodPage() {
           hasDonorProfile={hasDonorProfile}
           passedEligibility={passedEligibility}
         />
+
+        {/* Clearly Labelled Demo Blood Requests Preview */}
+        <DemoBloodRequestsSection />
 
         <div className="flex items-start gap-3 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-[13px] text-[#475569]">
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#16A34A]" aria-hidden="true" />
