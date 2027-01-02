@@ -85,6 +85,9 @@ export function DonorDashboardClient({
   const [donType, setDonType] = useState<DonationType>("whole_blood");
   const [donFacility, setDonFacility] = useState("");
   const [donLocation, setDonLocation] = useState(initialProfile.city || "");
+  const [donBusy, setDonBusy] = useState(false);
+  const [donMessage, setDonMessage] = useState<string | null>(null);
+  const [donError, setDonError] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -229,7 +232,10 @@ export function DonorDashboardClient({
 
   async function submitDonation(e: React.FormEvent) {
     e.preventDefault();
+    setDonBusy(true);
     setBusy(true);
+    setDonError(null);
+    setDonMessage(null);
     setError(null);
     setMessage(null);
     try {
@@ -243,16 +249,20 @@ export function DonorDashboardClient({
           location: donLocation,
         }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "Could not record donation.");
       setDonFacility("");
-      setMessage(
-        "Donation submitted for staff verification. Badges and PDF certificates unlock only once verified."
-      );
+      const okMsg =
+        "Donation submitted for staff verification! Your record is now listed under Submitted donation records.";
+      setDonMessage(okMsg);
+      setMessage(okMsg);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save donation.");
+      const msg = err instanceof Error ? err.message : "Failed to save donation.";
+      setDonError(msg);
+      setError(msg);
     } finally {
+      setDonBusy(false);
       setBusy(false);
     }
   }
@@ -883,8 +893,25 @@ export function DonorDashboardClient({
                 placeholder="City / district, Karnataka"
               />
             </div>
-            <button type="submit" disabled={busy} className="bc-btn-primary !min-h-[44px]">
-              Submit for verification
+            {donMessage && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 text-[13px] font-semibold text-[#166534]"
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#16A34A]" aria-hidden="true" />
+                <span>{donMessage}</span>
+              </div>
+            )}
+            {donError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[13px] font-semibold text-[#B91C1C]"
+              >
+                {donError}
+              </div>
+            )}
+            <button type="submit" disabled={donBusy || busy} className="bc-btn-primary !min-h-[44px]">
+              {donBusy ? "Submitting…" : "Submit for verification"}
             </button>
           </form>
 

@@ -26,6 +26,7 @@ import {
 } from "@/lib/domain/blood";
 import { useLiveSync } from "@/lib/hooks/useLiveSync";
 import { formatRelativeTime } from "@/lib/format";
+import { DemoDonorsRadiusSection } from "./DemoDonorsRadiusSection";
 import type {
   BloodComponent,
   BloodGroup,
@@ -903,6 +904,14 @@ export function FindBloodNearbyPanel({
           )}
         </section>
       )}
+
+      {/* Clearly Labelled Demo Donors synced with Map Origin & Radius */}
+      <DemoDonorsRadiusSection
+        origin={origin}
+        originLabel={detectedLabel}
+        radiusKm={radiusKm}
+        bloodGroupFilter={bloodGroup}
+      />
     </section>
   );
 }

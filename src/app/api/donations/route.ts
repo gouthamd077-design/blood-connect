@@ -24,12 +24,6 @@ export async function GET() {
   if (user.role === "admin") {
     return NextResponse.json({ ok: true, donations: all });
   }
-  if (user.role === "donor") {
-    return NextResponse.json({
-      ok: true,
-      donations: all.filter((d) => d.donorUid === user.uid),
-    });
-  }
   if (user.role === "hospital" || user.role === "blood_bank") {
     const inst = await store.getInstitutionByOwner(user.uid);
     if (!inst || inst.verificationStatus !== "verified") {
@@ -45,15 +39,24 @@ export async function GET() {
       ),
     });
   }
+  if (user.role === "donor" || user.role === "patient") {
+    return NextResponse.json({
+      ok: true,
+      donations: all.filter((d) => d.donorUid === user.uid),
+    });
+  }
 
   return NextResponse.json({ error: "Not authorized." }, { status: 403 });
 }
 
 export async function POST(request: Request) {
   const user = await getSessionUser();
-  if (!user || user.role !== "donor") {
+  if (!user) {
+    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+  }
+  if (user.role !== "donor" && user.role !== "patient") {
     return NextResponse.json(
-      { error: "Only donors can submit donation records." },
+      { error: "Only personal donor accounts can submit donation records." },
       { status: 403 }
     );
   }
@@ -75,6 +78,14 @@ export async function POST(request: Request) {
 
   const d = parsed.data;
   const store = getStore();
+
+  const donorProfile = await store.getDonorProfile(user.uid);
+  if (!donorProfile && user.role !== "donor") {
+    return NextResponse.json(
+      { error: "Complete donor registration before logging a donation." },
+      { status: 403 }
+    );
+  }
 
   // Prevent duplicate submission for same donor, date, and facility
   const dup = await store.findDuplicateDonation(
