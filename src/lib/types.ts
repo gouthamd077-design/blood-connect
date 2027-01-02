@@ -101,6 +101,7 @@ export interface DonorProfile {
   name: string;
   email: string;
   phone: string;
+  gender?: string;
   dateOfBirth?: string;
   age?: number;
   bloodGroup: BloodGroup;

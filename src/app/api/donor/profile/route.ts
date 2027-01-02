@@ -23,6 +23,106 @@ const updateDonorSchema = z.object({
   lng: z.coerce.number().min(-180).max(180).optional(),
 });
 
+const registerDonorProfileSchema = z.object({
+  name: z.string().trim().min(2, "Enter your full name.").max(100),
+  age: z.coerce.number().int().min(18, "Age must be between 18 and 65.").max(65),
+  gender: z.string().trim().max(40).optional(),
+  phone: z.string().trim().min(7, "Enter a valid phone number.").max(25),
+  bloodGroup: bloodGroupSchema,
+  state: z.string().trim().min(2).max(80).default("Karnataka"),
+  city: z.string().trim().min(2, "Select your district or city.").max(80),
+  locality: z.string().trim().min(2).max(120),
+  lat: z.coerce.number().min(-90).max(90),
+  lng: z.coerce.number().min(-180).max(180),
+  firstTimeDonor: z.boolean().optional(),
+  lastDonationDate: z.string().trim().optional(),
+  available: z.boolean().default(true),
+  locationConsent: z.literal(true, {
+    error: "Please confirm consent to donor discovery.",
+  }),
+});
+
+export async function POST(request: Request) {
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+  }
+  if (user.role === "admin") {
+    return NextResponse.json(
+      { error: "Use a personal account to register as a donor." },
+      { status: 403 }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+
+  const parsed = registerDonorProfileSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Check all required fields." },
+      { status: 400 }
+    );
+  }
+
+  const d = parsed.data;
+  const store = getStore();
+  const [existing, screening] = await Promise.all([
+    store.getDonorProfile(user.uid),
+    store.listScreeningRecords(user.uid),
+  ]);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const { availabilityTtlHours } = getEscalationTimings();
+
+  const latestPassed = screening.find((s) => s.outcome === "basic_criteria_satisfied");
+  const screeningStatus =
+    existing?.screeningStatus === "basic_criteria_satisfied" || latestPassed
+      ? "basic_criteria_satisfied"
+      : existing?.screeningStatus ?? "not_completed";
+
+  const savedProfile = await store.saveDonorProfile({
+    uid: user.uid,
+    name: d.name,
+    email: user.email,
+    phone: d.phone,
+    gender: d.gender,
+    age: d.age,
+    bloodGroup: d.bloodGroup,
+    city: d.city,
+    locality: d.locality,
+    location: { lat: d.lat, lng: d.lng },
+    locationConsent: true,
+    preferredContact: existing?.preferredContact ?? "phone",
+    photoUrl: existing?.photoUrl,
+    available: d.available,
+    availabilityConfirmedAt: d.available ? nowIso : existing?.availabilityConfirmedAt,
+    availabilityExpiresAt: d.available
+      ? new Date(now.getTime() + availabilityTtlHours * 3600 * 1000).toISOString()
+      : existing?.availabilityExpiresAt,
+    pausedByDonor: !d.available,
+    lastDonationDate: d.firstTimeDonor ? undefined : d.lastDonationDate || undefined,
+    lastDonationType: d.firstTimeDonor ? undefined : existing?.lastDonationType,
+    screeningStatus,
+    screeningUpdatedAt: latestPassed?.createdAt ?? existing?.screeningUpdatedAt ?? nowIso,
+    notificationOptIn: true,
+    pushEnabled: existing?.pushEnabled ?? false,
+    achievementsPublic: existing?.achievementsPublic ?? false,
+    createdAt: existing?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+  });
+
+  return NextResponse.json({
+    ok: true,
+    message: "Successfully Registered as a Blood Donor",
+    profile: savedProfile,
+  });
+}
+
 export async function GET() {
   const user = await getSessionUser();
   if (!user || user.role !== "donor") {
@@ -100,10 +200,9 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   const user = await getSessionUser();
-  if (!user || user.role !== "donor") {
-    return NextResponse.json({ error: "Donor access required." }, { status: 403 });
+  if (!user) {
+    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   }
-
   const store = getStore();
   const profile = await store.getDonorProfile(user.uid);
   if (!profile) {

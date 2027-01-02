@@ -34,7 +34,7 @@ export default async function DonateBloodPage() {
 
           <div className="grid gap-4 md:grid-cols-3">
             <Link
-              href={isDonor ? "/dashboard/donor" : "/eligibility"}
+              href={user ? "/donate/register" : "/eligibility"}
               className="group flex flex-col justify-between rounded-2xl border-2 border-[#DC2626] bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md"
             >
               <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DC2626] text-white">
@@ -42,16 +42,16 @@ export default async function DonateBloodPage() {
               </div>
               <div className="mt-4">
                 <h2 className="text-[19px] font-extrabold text-[#0F172A]">
-                  {isDonor ? "Open My Donor Profile" : "Register as a Donor"}
+                  {isDonor ? "Edit Donor Profile" : "Register as a Donor"}
                 </h2>
                 <p className="mt-1.5 text-[14px] text-[#64748B]">
                   {isDonor
-                    ? "Toggle availability, confirm your weekly check-in, and view incoming requests."
-                    : "Complete a short preliminary eligibility check, then create your donor profile."}
+                    ? "Update your blood group, GPS location, availability, or contact consent."
+                    : "Complete your dedicated donor registration profile (separate from Request Blood)."}
                 </p>
               </div>
               <span className="mt-4 text-[13px] font-bold text-[#DC2626]">
-                {isDonor ? "Go to Donor Dashboard →" : "Start Quick Check →"}
+                {isDonor ? "Open Donor Form →" : "Register as a Donor →"}
               </span>
             </Link>
 

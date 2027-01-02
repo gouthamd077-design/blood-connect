@@ -27,7 +27,7 @@ export async function POST(request: Request) {
   const user = await getSessionUser();
   const nowIso = new Date().toISOString();
 
-  if (user && user.role === "donor") {
+  if (user) {
     const store = getStore();
     await store.saveScreeningRecord({
       id: randomId("scr", 8),
@@ -54,6 +54,6 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     result,
-    savedToAccount: Boolean(user && user.role === "donor"),
+    savedToAccount: Boolean(user),
   });
 }

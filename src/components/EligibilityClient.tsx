@@ -852,8 +852,8 @@ export function EligibilityClient() {
           <div className="mt-7 flex flex-wrap gap-3 border-t border-[#F0EDE8] pt-5">
             {result.outcome === "basic_criteria_satisfied" ? (
               <>
-                <Link href="/register?role=donor" className="bc-btn-primary">
-                  Apply to donate / Register as donor
+                <Link href="/donate/register" className="bc-btn-primary">
+                  Register as a Donor
                 </Link>
                 <Link href="/dashboard/donor" className="bc-btn-secondary">
                   Open donor workspace
