@@ -338,15 +338,21 @@ export function DonorDashboardClient({
               <PlayCircle className="h-4 w-4" aria-hidden="true" />
               Available to Donate
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => updateAvailability("pause_availability")}
-              className="bc-btn-neutral !min-h-[44px]"
-            >
-              <PauseCircle className="h-4 w-4" aria-hidden="true" />
-              Currently Unavailable
-            </button>
+              <Link
+                href="/donate/register"
+                className="bc-btn-neutral !min-h-[44px]"
+              >
+                Edit Donor Details
+              </Link>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => updateAvailability("pause_availability")}
+                className="bc-btn-neutral !min-h-[44px]"
+              >
+                <PauseCircle className="h-4 w-4" aria-hidden="true" />
+                Currently Unavailable
+              </button>
           </div>
         </div>
 

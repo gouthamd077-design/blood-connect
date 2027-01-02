@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getDashboardPathForRole, getSessionUser } from "@/lib/auth/session";
+import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import { getBloodComponentLabel, haversineKm } from "@/lib/domain/blood";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
@@ -11,9 +11,6 @@ export const metadata = { title: "Donor Dashboard" };
 export default async function DonorDashboardPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login?next=/dashboard/donor");
-  if (user.role !== "donor") {
-    redirect(getDashboardPathForRole(user.role));
-  }
 
   const store = getStore();
   const [profile, responses, allDonations, certificates, allRequests] =
@@ -25,7 +22,8 @@ export default async function DonorDashboardPage() {
       store.listBloodRequests(),
     ]);
 
-  if (!profile) redirect("/onboarding");
+  // Never redirect prospective donors to Request Blood — send them to eligibility check first!
+  if (!profile) redirect("/eligibility");
 
   const reqMap = new Map(allRequests.map((r) => [r.id, r]));
   const invitations = responses.map((resp) => {

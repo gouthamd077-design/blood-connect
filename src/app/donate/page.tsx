@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Calendar, Heart, MapPin, ShieldCheck, UserPlus } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
+import { getStore } from "@/lib/db";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 
@@ -11,7 +12,9 @@ export const metadata = {
 
 export default async function DonateBloodPage() {
   const user = await getSessionUser();
-  const isDonor = user?.role === "donor";
+  const hasDonorProfile = user
+    ? Boolean(await getStore().getDonorProfile(user.uid))
+    : false;
 
   return (
     <>
@@ -34,7 +37,7 @@ export default async function DonateBloodPage() {
 
           <div className="grid gap-4 md:grid-cols-3">
             <Link
-              href={user ? "/donate/register" : "/eligibility"}
+              href={hasDonorProfile ? "/dashboard/donor" : "/eligibility"}
               className="group flex flex-col justify-between rounded-2xl border-2 border-[#DC2626] bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md"
             >
               <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DC2626] text-white">
@@ -42,21 +45,21 @@ export default async function DonateBloodPage() {
               </div>
               <div className="mt-4">
                 <h2 className="text-[19px] font-extrabold text-[#0F172A]">
-                  {isDonor ? "Edit Donor Profile" : "Register as a Donor"}
+                  {hasDonorProfile ? "Open Donor Dashboard" : "Register as a Donor"}
                 </h2>
                 <p className="mt-1.5 text-[14px] text-[#64748B]">
-                  {isDonor
-                    ? "Update your blood group, GPS location, availability, or contact consent."
-                    : "Complete your dedicated donor registration profile (separate from Request Blood)."}
+                  {hasDonorProfile
+                    ? "Manage availability, view nearby verified requests, and edit your donor details."
+                    : "Complete the voice-assisted eligibility questionnaire first, then register your donor profile."}
                 </p>
               </div>
               <span className="mt-4 text-[13px] font-bold text-[#DC2626]">
-                {isDonor ? "Open Donor Form →" : "Register as a Donor →"}
+                {hasDonorProfile ? "Go to Donor Dashboard →" : "Start Eligibility Check →"}
               </span>
             </Link>
 
             <Link
-              href={isDonor ? "/dashboard/donor" : "/#verified-emerg-heading"}
+              href={hasDonorProfile ? "/dashboard/donor" : "/#verified-emerg-heading"}
               className="group flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#16A34A] hover:shadow-md"
             >
               <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F0FDF4] text-[#16A34A]">

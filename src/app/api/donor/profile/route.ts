@@ -125,8 +125,8 @@ export async function POST(request: Request) {
 
 export async function GET() {
   const user = await getSessionUser();
-  if (!user || user.role !== "donor") {
-    return NextResponse.json({ error: "Donor access required." }, { status: 403 });
+  if (!user) {
+    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   }
 
   const store = getStore();
@@ -138,6 +138,9 @@ export async function GET() {
       store.listCertificatesForDonor(user.uid),
       store.listScreeningRecords(user.uid),
     ]);
+  if (!profile) {
+    return NextResponse.json({ error: "Donor profile not found." }, { status: 404 });
+  }
 
   const myDonations = donations.filter((d) => d.donorUid === user.uid);
   const allRequests = await store.listBloodRequests();

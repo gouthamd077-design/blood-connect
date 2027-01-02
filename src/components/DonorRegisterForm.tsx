@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CheckCircle2, Crosshair, Heart, MapPin } from "lucide-react";
 import {
   BLOOD_GROUPS,
@@ -23,6 +24,7 @@ export function DonorRegisterForm({
   existingProfile: DonorProfile | null;
   passedEligibility: boolean;
 }) {
+  const router = useRouter();
   const [name, setName] = useState(existingProfile?.name ?? defaultName);
   const [age, setAge] = useState(existingProfile?.age ? String(existingProfile.age) : "");
   const [gender, setGender] = useState(existingProfile?.gender ?? "");
@@ -147,6 +149,11 @@ export function DonorRegisterForm({
         return;
       }
       setSaved(true);
+      // Always navigate directly to the Donor Dashboard (never to Request Blood!)
+      window.setTimeout(() => {
+        router.push("/dashboard/donor");
+        router.refresh();
+      }, 1500);
     } catch {
       setError("Network error while saving donor profile.");
     } finally {
@@ -161,14 +168,11 @@ export function DonorRegisterForm({
           <CheckCircle2 className="h-9 w-9" aria-hidden="true" />
         </div>
         <h1 className="text-[26px] font-extrabold text-[#0F172A]">
-          Successfully Registered as a Blood Donor
+          Successfully Registered as a Donor
         </h1>
         <p className="text-[14px] text-[#475569]">
           Your donor profile ({defaultEmail}) is saved in the shared BloodConnect
-          database.{" "}
-          {available && consent
-            ? "You are now discoverable to matching nearby requesters within their selected radius."
-            : "You can turn on Available to Donate anytime to appear in nearby searches."}
+          database. Redirecting to your Donor Dashboard…
         </p>
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <Link href="/dashboard/donor" className="bc-btn-primary">

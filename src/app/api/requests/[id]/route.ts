@@ -59,10 +59,9 @@ export async function GET(
     isVerifiedInstitution = Boolean(inst && inst.verificationStatus === "verified");
   }
 
-  const donorResp =
-    user.role === "donor"
-      ? await store.getDonorResponse(bloodReq.id, user.uid)
-      : null;
+  const donorResp = !isOwner
+    ? await store.getDonorResponse(bloodReq.id, user.uid)
+    : null;
 
   if (!isOwner && !isAdmin && !isVerifiedInstitution && !donorResp) {
     return NextResponse.json(

@@ -16,10 +16,10 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   const user = await getSessionUser();
-  if (!user || user.role !== "donor") {
+  if (!user) {
     return NextResponse.json(
-      { error: "Only invited donors can respond." },
-      { status: 403 }
+      { error: "Sign in required to respond." },
+      { status: 401 }
     );
   }
 
