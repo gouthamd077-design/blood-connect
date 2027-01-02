@@ -1,9 +1,13 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Bell } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import { getBloodComponentLabel, haversineKm } from "@/lib/domain/blood";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
 import { DonorDashboardClient } from "@/components/DonorDashboardClient";
+import { LiveBloodRequestsClient } from "@/components/LiveBloodRequestsClient";
+import { DemoBloodRequestsSection } from "@/components/DemoBloodRequestsSection";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Donor Dashboard" };
@@ -69,13 +73,33 @@ export default async function DonorDashboardPage() {
 
   return (
     <WorkspaceShell user={user}>
-      <DonorDashboardClient
-        initialProfile={profile}
-        initialInvitations={invitations}
-        initialNearbyRequests={nearbyRequests}
-        initialDonations={allDonations.filter((d) => d.donorUid === user.uid)}
-        initialCertificates={certificates}
-      />
+      <div className="space-y-8">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Link
+            href="/notifications"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 text-[13px] font-bold text-[#0F172A] hover:bg-[#F8FAFC]"
+          >
+            <Bell className="h-4 w-4 text-[#DC2626]" aria-hidden="true" />
+            Notifications
+          </Link>
+        </div>
+
+        <DonorDashboardClient
+          initialProfile={profile}
+          initialInvitations={invitations}
+          initialNearbyRequests={nearbyRequests}
+          initialDonations={allDonations.filter((d) => d.donorUid === user.uid)}
+          initialCertificates={certificates}
+        />
+
+        <LiveBloodRequestsClient
+          isSignedIn={true}
+          hasDonorProfile={true}
+          passedEligibility={profile.screeningStatus === "basic_criteria_satisfied"}
+        />
+
+        <DemoBloodRequestsSection />
+      </div>
     </WorkspaceShell>
   );
 }

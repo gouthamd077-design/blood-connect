@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -34,6 +35,7 @@ import {
 type SpeechState = "idle" | "speaking" | "paused" | "completed" | "error";
 
 export function EligibilityClient() {
+  const router = useRouter();
   const [stage, setStage] = useState<"guide" | "quiz" | "result">("quiz");
   const [lang, setLang] = useState<"en" | "kn" | "hi">("en");
   const [showKnSubtitles, setShowKnSubtitles] = useState(true);
@@ -294,6 +296,12 @@ export function EligibilityClient() {
       setResult(data.result);
       setSavedToAccount(data.savedToAccount);
       setStage("result");
+      // Step 2: Automatically open the Donor Information form after passing preliminary eligibility.
+      if (data.result.outcome === "basic_criteria_satisfied") {
+        window.setTimeout(() => {
+          router.push("/donate/register");
+        }, 1500);
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to submit pre-check."
@@ -852,11 +860,12 @@ export function EligibilityClient() {
           <div className="mt-7 flex flex-wrap gap-3 border-t border-[#F0EDE8] pt-5">
             {result.outcome === "basic_criteria_satisfied" ? (
               <>
+                <p className="w-full rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 text-[13px] font-semibold text-[#166534]">
+                  Preliminary criteria satisfied — opening your Donor Information
+                  form now…
+                </p>
                 <Link href="/donate/register" className="bc-btn-primary">
-                  Register as a Donor
-                </Link>
-                <Link href="/dashboard/donor" className="bc-btn-secondary">
-                  Open donor workspace
+                  Continue to Donor Information Form →
                 </Link>
               </>
             ) : (
