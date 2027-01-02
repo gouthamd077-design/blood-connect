@@ -80,7 +80,19 @@ export default async function RequestBloodPage() {
   return (
     <>
       <SiteHeader user={user} />
-      <main id="main-content" className="bc-container flex-1 py-8 md:py-12">
+      <main id="main-content" className="bc-container flex-1 py-8 md:py-12 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 text-[13px]">
+          <span className="text-[#334155]">
+            <strong>Request Blood Module:</strong> Submit a hospital-verified blood request. Need to search &amp; call nearby blood banks, hospitals, or view donors right now?
+          </span>
+          <Link
+            href="/find-blood"
+            className="inline-flex min-h-[36px] items-center rounded-xl border border-[#DC2626] bg-white px-3.5 text-[12px] font-bold text-[#DC2626] hover:bg-[#FEF2F2]"
+          >
+            Open Find Blood Map →
+          </Link>
+        </div>
+
         <PatientDashboardClient
           defaultName={user.displayName}
           initialRequests={enriched}

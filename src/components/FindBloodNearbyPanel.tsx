@@ -10,6 +10,8 @@ import {
   Crosshair,
   Hospital,
   MapPin,
+  Navigation,
+  Phone,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -433,22 +435,30 @@ export function FindBloodNearbyPanel({
               availability or update their location.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() =>
-              void fetchLive({
-                nextOrigin: origin,
-                nextRadius: radiusKm,
-                nextGroup: bloodGroup,
-                nextComponent: bloodComponent,
-              })
-            }
-            className="bc-btn-neutral !min-h-[38px] !px-3 !text-[12px]"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            {lastSyncedAt ? `Synced ${formatRelativeTime(lastSyncedAt)}` : "Refresh"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={isAuthenticated ? "/request-blood?urgency=critical" : "/login?role=patient&next=/request-blood"}
+              className="bc-btn-primary !min-h-[38px] !px-3.5 !text-[12px]"
+            >
+              Raise Request Blood →
+            </Link>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() =>
+                void fetchLive({
+                  nextOrigin: origin,
+                  nextRadius: radiusKm,
+                  nextGroup: bloodGroup,
+                  nextComponent: bloodComponent,
+                })
+              }
+              className="bc-btn-neutral !min-h-[38px] !px-3 !text-[12px]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              {lastSyncedAt ? `Synced ${formatRelativeTime(lastSyncedAt)}` : "Refresh"}
+            </button>
+          </div>
         </div>
 
         {/* Location, Blood Group & Mandatory Component */}
@@ -706,17 +716,28 @@ export function FindBloodNearbyPanel({
             <Link
               href={
                 isAuthenticated
-                  ? `/request-blood?group=${encodeURIComponent(selectedDonor.bloodGroup)}&component=${encodeURIComponent(bloodComponent)}`
-                  : `/login?role=patient&next=${encodeURIComponent(`/request-blood?group=${selectedDonor.bloodGroup}`)}`
+                  ? `/request-blood?group=${encodeURIComponent(selectedDonor.bloodGroup)}&component=${encodeURIComponent(bloodComponent)}&urgency=critical`
+                  : `/login?role=patient&next=${encodeURIComponent(`/request-blood?group=${selectedDonor.bloodGroup}&urgency=critical`)}`
               }
               className="bc-btn-primary !min-h-[38px] !px-4 !text-[12px]"
             >
-              <Send className="h-3.5 w-3.5" />
-              Send Blood Request
+              <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+              Emergency Request &amp; Call
+            </Link>
+            <Link
+              href={
+                isAuthenticated
+                  ? `/request-blood?group=${encodeURIComponent(selectedDonor.bloodGroup)}&component=${encodeURIComponent(bloodComponent)}`
+                  : `/login?role=patient&next=${encodeURIComponent(`/request-blood?group=${selectedDonor.bloodGroup}`)}`
+              }
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 text-[12px] font-bold text-[#0F172A] hover:bg-[#F8FAFC]"
+            >
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              Standard Request
             </Link>
             <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[12px] text-[#475569]">
               <ShieldCheck className="h-3.5 w-3.5 text-[#16A34A]" />
-              Phone, Call Now &amp; WhatsApp unlock after hospital verification &amp; donor acceptance.
+              Call Now &amp; WhatsApp unlock once hospital-verified &amp; donor accepts (privacy-protected).
             </span>
           </div>
         </div>
@@ -829,12 +850,25 @@ export function FindBloodNearbyPanel({
             <div className="grid gap-3 md:grid-cols-2">
               {bloodBanksList.map((b) => {
                 const compMap = b.componentStocks ?? null;
+                const callNum = (b.contactPhone || b.helpline || "").trim();
+                const telHref = callNum ? `tel:${callNum.replace(/[^+\d]/g, "")}` : null;
+                const mapsHref = `https://www.google.com/maps/search/?api=1&query=${b.location.lat},${b.location.lng}`;
                 return (
-                  <article key={b.institutionId} className="rounded-2xl border border-[#BBF7D0] bg-white p-4 space-y-2">
-                    <p className="font-extrabold text-[#0F172A]">{b.institutionName}</p>
-                    <p className="text-[12px] text-[#64748B]">
-                      {b.address} · <strong>{b.distanceKm} km</strong>
-                    </p>
+                  <article key={b.institutionId} className="rounded-2xl border border-[#BBF7D0] bg-white p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-extrabold text-[#0F172A]">{b.institutionName}</p>
+                        <p className="text-[12px] text-[#64748B]">
+                          {b.address} · <strong>{b.distanceKm} km</strong>
+                          {b.hours ? ` · ${b.hours}` : ""}
+                        </p>
+                      </div>
+                      {b.categoryLabel && (
+                        <span className="shrink-0 rounded-full bg-[#F0FDF4] px-2 py-0.5 text-[10px] font-bold text-[#15803D]">
+                          {b.categoryLabel}
+                        </span>
+                      )}
+                    </div>
                     <div className="rounded-xl bg-[#F8FAFC] p-3 text-[12px]">
                       <p className="mb-1.5 font-bold text-[#0F172A]">
                         Blood Group {formatBloodGroup(selectedGroupKey)} component stock:
@@ -857,6 +891,26 @@ export function FindBloodNearbyPanel({
                         Last Updated: {formatRelativeTime(b.lastUpdatedAt)}
                       </p>
                     </div>
+                    <div className="flex flex-wrap gap-2 pt-0.5">
+                      {telHref && (
+                        <a
+                          href={telHref}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#16A34A] px-3 text-[12px] font-bold text-white hover:bg-[#15803D]"
+                        >
+                          <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                          Call {callNum}
+                        </a>
+                      )}
+                      <a
+                        href={mapsHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 text-[12px] font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                      >
+                        <Navigation className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                        Directions
+                      </a>
+                    </div>
                   </article>
                 );
               })}
@@ -878,28 +932,55 @@ export function FindBloodNearbyPanel({
             </p>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
-              {hospitalsList.map((h) => (
-                <article key={h.institutionId} className="rounded-2xl border border-[#DDD6FE] bg-white p-4 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="font-extrabold text-[#0F172A]">{h.institutionName}</p>
-                    <p className="text-[12px] text-[#64748B]">
-                      {h.address} · <strong>{h.distanceKm} km</strong>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLocationMode("hospital");
-                      setHospitalName(h.institutionName);
-                      setOrigin(h.location);
-                      setDetectedLabel(h.institutionName);
-                    }}
-                    className="text-[12px] font-bold text-[#7C3AED] hover:underline"
-                  >
-                    Use as center →
-                  </button>
-                </article>
-              ))}
+              {hospitalsList.map((h) => {
+                const callNum = (h.contactPhone || h.helpline || "").trim();
+                const telHref = callNum ? `tel:${callNum.replace(/[^+\d]/g, "")}` : null;
+                const mapsHref = `https://www.google.com/maps/search/?api=1&query=${h.location.lat},${h.location.lng}`;
+                return (
+                  <article key={h.institutionId} className="rounded-2xl border border-[#DDD6FE] bg-white p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-extrabold text-[#0F172A]">{h.institutionName}</p>
+                        <p className="text-[12px] text-[#64748B]">
+                          {h.address} · <strong>{h.distanceKm} km</strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocationMode("hospital");
+                          setHospitalName(h.institutionName);
+                          setOrigin(h.location);
+                          setDetectedLabel(h.institutionName);
+                        }}
+                        className="shrink-0 text-[12px] font-bold text-[#7C3AED] hover:underline cursor-pointer"
+                      >
+                        Use as center →
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {telHref && (
+                        <a
+                          href={telHref}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-3 text-[12px] font-bold text-white hover:bg-[#6D28D9]"
+                        >
+                          <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                          Call {callNum}
+                        </a>
+                      )}
+                      <a
+                        href={mapsHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 text-[12px] font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                      >
+                        <Navigation className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                        Directions
+                      </a>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
