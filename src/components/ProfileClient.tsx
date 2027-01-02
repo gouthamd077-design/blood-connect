@@ -5,15 +5,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Award,
-  Bookmark,
+  Bell,
   Calendar,
   ChevronRight,
+  Droplet,
   Globe,
+  Heart,
   HelpCircle,
+  History,
   Info,
   ListChecks,
   LogOut,
-  MapPin,
   ShieldCheck,
   User as UserIcon,
 } from "lucide-react";
@@ -28,7 +30,6 @@ export function ProfileClient({
   donorProfile,
   certificateCount,
   requestCount,
-  savedBanks,
   campRegistrations,
 }: {
   user: SessionUser;
@@ -45,8 +46,42 @@ export function ProfileClient({
   const [language, setLanguage] = useState<AppLanguage>("en");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [availBusy, setAvailBusy] = useState(false);
+  const [available, setAvailable] = useState(
+    Boolean(donorProfile?.available && !donorProfile?.pausedByDonor)
+  );
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  async function toggleAvailability() {
+    if (!donorProfile || availBusy) return;
+    setAvailBusy(true);
+    setMsg(null);
+    setErr(null);
+    const nextAvailable = !available;
+    try {
+      const res = await fetch("/api/donor/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: nextAvailable ? "confirm_availability" : "pause_availability",
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Could not update availability.");
+      setAvailable(nextAvailable);
+      setMsg(
+        nextAvailable
+          ? "Availability enabled. You can now receive nearby verified requests."
+          : "Availability paused. You will not appear in active donor searches."
+      );
+      router.refresh();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not update availability.");
+    } finally {
+      setAvailBusy(false);
+    }
+  }
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -78,12 +113,15 @@ export function ProfileClient({
   }
 
   const menuLinks = [
+    { href: "/profile", label: "My Profile", Icon: UserIcon },
+    { href: "/donate", label: "Donate Blood", Icon: Heart },
+    { href: "/request-blood", label: "Request Blood", Icon: Droplet },
     { href: "/my-requests", label: `My Blood Requests (${requestCount})`, Icon: ListChecks },
-    { href: "/dashboard/donor", label: "My Donor Profile & History", Icon: ShieldCheck },
+    { href: "/dashboard/donor", label: `My Donation History (${certificateCount})`, Icon: History },
+    { href: "/notifications", label: "Notifications", Icon: Bell },
     { href: "/eligibility", label: "Eligibility Criteria Check", Icon: ShieldCheck },
-    { href: "/dashboard/donor", label: `Donation Certificates (${certificateCount})`, Icon: Award },
     { href: "/camps", label: `Registered Donation Camps (${campRegistrations.length})`, Icon: Calendar },
-    { href: "/notifications", label: "Notification Settings & Alerts", Icon: MapPin },
+    { href: "/dashboard/donor", label: `Donation Certificates (${certificateCount})`, Icon: Award },
     { href: "/privacy", label: "Privacy & Contact Preferences", Icon: ShieldCheck },
     { href: "/faq", label: "Help & Support (FAQ)", Icon: HelpCircle },
     { href: "/contact", label: "Report a Problem / Contact", Icon: HelpCircle },
@@ -190,6 +228,49 @@ export function ProfileClient({
         {msg && <p role="status" className="mt-3 text-[13px] font-semibold text-[#15803D]">{msg}</p>}
         {err && <p role="alert" className="mt-3 text-[13px] font-semibold text-[#B91C1C]">{err}</p>}
       </section>
+
+      {/* Availability Toggle (unified personal account donor control) */}
+      {user.role !== "hospital" && user.role !== "blood_bank" && user.role !== "admin" && (
+        <section className="bc-card flex flex-wrap items-center justify-between gap-4 bg-white p-5">
+          <div>
+            <h2 className="text-[16px] font-bold text-[#0F172A]">
+              Availability Toggle
+            </h2>
+            <p className="mt-0.5 text-[13px] text-[#64748B]">
+              {donorProfile
+                ? available
+                  ? "You are currently marked available for matching verified blood requests."
+                  : "You are paused and hidden from active donor searches."
+                : "Complete the quick eligibility check and donor registration to go live."}
+            </p>
+          </div>
+          {donorProfile ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={available}
+              disabled={availBusy}
+              onClick={toggleAvailability}
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 text-[13px] font-bold transition-colors cursor-pointer ${
+                available
+                  ? "bg-[#DCFCE7] text-[#15803D] hover:bg-[#BBF7D0]"
+                  : "bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+              }`}
+            >
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  available ? "bg-[#16A34A]" : "bg-[#94A3B8]"
+                }`}
+              />
+              {availBusy ? "Updating…" : available ? "Available to Donate" : "Unavailable"}
+            </button>
+          ) : (
+            <Link href="/eligibility" className="bc-btn-primary !min-h-[40px] !px-4 !text-[13px]">
+              Register as a Donor
+            </Link>
+          )}
+        </section>
+      )}
 
       {/* Registered Camps QR Passes (when present) */}
       {campRegistrations.length > 0 && (

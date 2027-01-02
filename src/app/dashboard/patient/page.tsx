@@ -1,17 +1,18 @@
 import { redirect } from "next/navigation";
-import { getDashboardPathForRole, getSessionUser } from "@/lib/auth/session";
+import { getSessionUser } from "@/lib/auth/session";
 import { getStore } from "@/lib/db";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
 import { PatientDashboardClient } from "@/components/PatientDashboardClient";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Patient Dashboard" };
+export const metadata = { title: "Request Blood Dashboard" };
 
 export default async function PatientDashboardPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login?next=/dashboard/patient");
-  if (user.role !== "patient" && user.role !== "admin") {
-    redirect(getDashboardPathForRole(user.role));
+  // Both donor & patient personal accounts can request blood without switching accounts!
+  if (user.role === "hospital" || user.role === "blood_bank") {
+    redirect("/dashboard/institution");
   }
 
   const store = getStore();

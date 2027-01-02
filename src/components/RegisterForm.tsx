@@ -3,13 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Building2, Droplet, Heart, Users, AlertCircle } from "lucide-react";
+import { Building2, Droplet, Heart, AlertCircle } from "lucide-react";
 import {
-  BLOOD_GROUPS,
   KARNATAKA_DISTRICTS,
   MANDYA_LOCALITIES,
   findPlaceByName,
-  formatBloodGroup,
 } from "@/lib/domain/blood";
 import type { GeoPoint } from "@/lib/types";
 import { MandyaMap } from "./MandyaMap";
@@ -33,7 +31,7 @@ function defaultCityForPlace(placeName: string): string {
     : placeName;
 }
 
-type RegisterRole = "donor" | "patient" | "hospital" | "blood_bank";
+type RegisterRole = "patient" | "hospital" | "blood_bank";
 
 const ROLES: Array<{
   id: RegisterRole;
@@ -42,21 +40,15 @@ const ROLES: Array<{
   Icon: typeof Heart;
 }> = [
   {
-    id: "donor",
-    label: "Donor",
-    desc: "Offer voluntary availability and respond privately",
-    Icon: Heart,
-  },
-  {
     id: "patient",
-    label: "Patient or caregiver",
-    desc: "Raise one request and follow responses",
-    Icon: Users,
+    label: "Personal Account",
+    desc: "Donate blood & request blood from one account",
+    Icon: Heart,
   },
   {
     id: "hospital",
     label: "Hospital",
-    desc: "Starts pending verification before stock edits",
+    desc: "Verify requests & coordinate care after review",
     Icon: Building2,
   },
   {
@@ -70,9 +62,7 @@ const ROLES: Array<{
 export function RegisterForm({ initialRole = "patient" }: { initialRole?: string }) {
   const router = useRouter();
   const validInitial: RegisterRole =
-    initialRole === "donor" ||
-    initialRole === "hospital" ||
-    initialRole === "blood_bank"
+    initialRole === "hospital" || initialRole === "blood_bank"
       ? initialRole
       : "patient";
 
@@ -83,10 +73,6 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
   const [phone, setPhone] = useState("");
   const [city, setCity] = useState("");
   const [locality, setLocality] = useState("");
-  const [bloodGroup, setBloodGroup] = useState("O+");
-  const [age, setAge] = useState("");
-  const [locationConsent, setLocationConsent] = useState(true);
-  const [preferredContact, setPreferredContact] = useState<"phone" | "email" | "sms">("phone");
 
   // Institution onboarding fields
   const [legalName, setLegalName] = useState("");
@@ -199,36 +185,6 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
     setPinSource("manual");
   }
 
-  function handleManualCoordChange(kind: "lat" | "lng", val: string) {
-    setError(null);
-    const nextLatStr = kind === "lat" ? val : latInput;
-    const nextLngStr = kind === "lng" ? val : lngInput;
-    if (kind === "lat") setLatInput(val);
-    else setLngInput(val);
-
-    if (nextLatStr.trim() === "" || nextLngStr.trim() === "") {
-      setPin(null);
-      setPinSource("none");
-      return;
-    }
-    const lat = Number(nextLatStr);
-    const lng = Number(nextLngStr);
-    if (
-      Number.isFinite(lat) &&
-      Number.isFinite(lng) &&
-      Math.abs(lat) <= 90 &&
-      Math.abs(lng) <= 180
-    ) {
-      const nextPin = { lat, lng };
-      setPin(nextPin);
-      setMapCenter(nextPin);
-      setPinSource("manual");
-    } else {
-      setPin(null);
-      setPinSource("manual");
-    }
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
@@ -243,7 +199,7 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
     const isInst = role === "hospital" || role === "blood_bank";
     let resolvedPin: GeoPoint | null = null;
 
-    if (role === "donor" || isInst) {
+    if (isInst) {
       if (pin) {
         resolvedPin = pin;
       } else if (latInput.trim() !== "" && lngInput.trim() !== "") {
@@ -260,9 +216,7 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
       }
       if (!resolvedPin) {
         setError(
-          isInst
-            ? "Select your Karnataka city/district or click the map to place the institution pin before submitting."
-            : "Choose a listed Karnataka city/locality or enter valid latitude and longitude coordinates for your location."
+          "Select your Karnataka city/district or click the map to place the institution pin before submitting."
         );
         return;
       }
@@ -280,16 +234,6 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
         city: trimmedCity,
         locality: locality.trim() || trimmedCity,
         consentAccepted,
-        ...(role === "donor" && resolvedPin
-          ? {
-              bloodGroup,
-              age: age ? Number(age) : undefined,
-              locationConsent,
-              preferredContact,
-              lat: resolvedPin.lat,
-              lng: resolvedPin.lng,
-            }
-          : {}),
         ...(isInst && resolvedPin
           ? {
               legalName,
@@ -338,17 +282,17 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
           Create your account
         </h1>
         <p className="mt-1 text-[15px] text-[#526074]">
-          Choose how you will use BloodConnect. Administrator accounts are
-          provisioned privately.
+          One personal account lets you both donate blood and request blood.
+          Administrator accounts are provisioned privately.
         </p>
       </div>
 
-      {/* Role selector */}
+      {/* Account type selector */}
       <fieldset>
         <legend className="mb-2.5 text-[14px] font-semibold text-[#19283E]">
-          Account role
+          Account type
         </legend>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           {ROLES.map((r) => {
             const active = role === r.id;
             const Icon = r.Icon;
@@ -383,13 +327,11 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
         </div>
       </fieldset>
 
-      {role === "donor" && (
-        <div className="rounded-xl bg-[#FDF2DC] border border-[#E8D2A3] p-3.5 text-[13px] text-[#734809]">
-          Before confirming availability, we recommend completing the{" "}
-          <Link href="/eligibility" className="font-semibold underline">
-            English/Kannada donor education guide and pre-check
-          </Link>
-          .
+      {role === "patient" && (
+        <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3.5 text-[13px] text-[#7F1D1D]">
+          Your single account works for both requesting blood and donating blood.
+          After signing in, visit <strong>Donate Blood</strong> whenever you want to
+          complete the eligibility check and go live as a donor.
         </div>
       )}
 
@@ -458,7 +400,7 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
         </div>
       </div>
 
-      {/* Patient / caregiver city field (required by server schema) */}
+      {/* Personal account city field (required by server schema) */}
       {role === "patient" && (
         <div>
           <label htmlFor="pat-city" className="mb-1.5 block text-[14px] font-semibold">
@@ -472,165 +414,6 @@ export function RegisterForm({ initialRole = "patient" }: { initialRole?: string
             className="bc-input"
             placeholder="e.g. Mandya, Mysuru, Bengaluru"
           />
-        </div>
-      )}
-
-      {/* Donor specific fields */}
-      {role === "donor" && (
-        <div className="space-y-4 rounded-2xl border border-[#E5E0D8] bg-[#FCFBF9] p-4 sm:p-5">
-          <h2 className="text-[16px] font-bold text-[#19283E]">
-            Donor preferences
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label htmlFor="reg-bg" className="mb-1.5 block text-[14px] font-semibold">
-                Blood group
-              </label>
-              <select
-                id="reg-bg"
-                value={bloodGroup}
-                onChange={(e) => setBloodGroup(e.target.value)}
-                className="bc-input"
-              >
-                {BLOOD_GROUPS.map((bg) => (
-                  <option key={bg} value={bg}>
-                    {formatBloodGroup(bg)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="reg-age" className="mb-1.5 block text-[14px] font-semibold">
-                Age (18–65)
-              </label>
-              <input
-                id="reg-age"
-                type="number"
-                min={18}
-                max={65}
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-                className="bc-input"
-                placeholder="25"
-              />
-            </div>
-            <div>
-              <label htmlFor="reg-pref" className="mb-1.5 block text-[14px] font-semibold">
-                Preferred contact
-              </label>
-              <select
-                id="reg-pref"
-                value={preferredContact}
-                onChange={(e) =>
-                  setPreferredContact(e.target.value as "phone" | "email" | "sms")
-                }
-                className="bc-input"
-              >
-                <option value="phone">Phone call</option>
-                <option value="sms">SMS</option>
-                <option value="email">Email</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="reg-loc" className="mb-1.5 block text-[14px] font-semibold">
-                City or locality in Karnataka (kept private on the server)
-              </label>
-              <select
-                id="reg-loc"
-                value={locality}
-                onChange={(e) => handlePresetSelect(e.target.value)}
-                className="bc-input"
-              >
-                <option value="">Select a city or locality (or enter coordinates below)</option>
-                <optgroup label="Mandya district">
-                  {MANDYA_LOCALITIES.map((l) => (
-                    <option key={l.name} value={l.name}>
-                      {l.name} ({l.labelKn})
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="All 31 Karnataka districts">
-                  {KARNATAKA_DISTRICTS.map((d) => (
-                    <option key={d.name} value={d.name}>
-                      {d.hq !== d.name ? `${d.name} (${d.hq})` : d.name} · {d.labelKn}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="reg-city" className="mb-1.5 block text-[14px] font-semibold">
-                District / city name
-              </label>
-              <input
-                id="reg-city"
-                required
-                value={city}
-                onChange={(e) => handleCityInputChange(e.target.value)}
-                className="bc-input"
-                placeholder="e.g. Mandya, Mysuru, Bengaluru"
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="reg-lat" className="mb-1.5 block text-[13px] font-semibold text-[#19283E]">
-                Latitude (filled automatically or enter manually)
-              </label>
-              <input
-                id="reg-lat"
-                type="number"
-                step="any"
-                min={-90}
-                max={90}
-                required
-                value={latInput}
-                onChange={(e) => handleManualCoordChange("lat", e.target.value)}
-                className="bc-input"
-                placeholder="e.g. 12.9716"
-              />
-            </div>
-            <div>
-              <label htmlFor="reg-lng" className="mb-1.5 block text-[13px] font-semibold text-[#19283E]">
-                Longitude (filled automatically or enter manually)
-              </label>
-              <input
-                id="reg-lng"
-                type="number"
-                step="any"
-                min={-180}
-                max={180}
-                required
-                value={lngInput}
-                onChange={(e) => handleManualCoordChange("lng", e.target.value)}
-                className="bc-input"
-                placeholder="e.g. 77.5946"
-              />
-            </div>
-          </div>
-          {!pin && (
-            <p className="text-[13px] text-[#734809]">
-              Location not set yet. Choose a listed Karnataka city/locality or
-              enter exact latitude and longitude coordinates.
-            </p>
-          )}
-
-          <label className="flex items-start gap-2.5 text-[14px] text-[#526074]">
-            <input
-              type="checkbox"
-              checked={locationConsent}
-              onChange={(e) => setLocationConsent(e.target.checked)}
-              className="mt-1 h-4 w-4 accent-[#BE2142]"
-            />
-            <span>
-              Allow server-side distance matching within 5, 10, or 25 km. My
-              coordinates remain private and are never shown to requesters.
-            </span>
-          </label>
         </div>
       )}
 

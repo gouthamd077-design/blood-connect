@@ -52,7 +52,7 @@ export async function GET() {
   } else if (user.role === "donor") {
     const donorResponses = await store.listResponsesForDonor(user.uid);
     const reqIds = new Set(donorResponses.map((d) => d.requestId));
-    scoped = all.filter((r) => reqIds.has(r.id));
+    scoped = all.filter((r) => r.requesterUid === user.uid || reqIds.has(r.id));
   }
 
   const enriched = await Promise.all(
@@ -91,6 +91,7 @@ export async function POST(request: Request) {
   }
   if (
     user.role !== "patient" &&
+    user.role !== "donor" &&
     user.role !== "hospital" &&
     user.role !== "blood_bank" &&
     user.role !== "admin"
